@@ -1,0 +1,484 @@
+/* =====================================================================
+   aliltex.js · Núcleo del programa Pedidos de Tela Aliltex
+   JV International
+   - Datos: Google Sheets vía Apps Script (modo Drive) o navegador (modo local).
+   - Cálculos de la cadena: OC hilo → recibo hilo → programa → tejido → acabado → embarque.
+   - Componentes de pantalla: menú lateral, formularios y tablas.
+   ===================================================================== */
+(function () {
+  'use strict';
+
+  /* ---------- Esquema: cada tabla = una hoja en Google Sheets ---------- */
+  const TABLES = {
+    oc_hilo:     ['id', 'fecha', 'pedido', 'proveedor', 'partida', 'descripcion', 'kg', 'costo', 'notas'],
+    recibo_hilo: ['id', 'fecha', 'pedido', 'partida', 'remision', 'kg', 'costo', 'fecha_pago', 'notas'],
+    programa:    ['id', 'fecha', 'pedido_hilo', 'pedido_tejido', 'pedido_acabado', 'tela', 'tejido', 'color', 'kg', 'notas'],
+    rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus'],
+    rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo'],
+    embarque:    ['id', 'po', 'partida', 'color', 'kg', 'nombre', 'composicion', 'peso', 'ancho', 'fecha_tejido', 'fecha_acabado', 'fecha_embarque', 'estatus'],
+    catalogos:   ['id', 'tipo', 'valor', 'extra', 'activo'],
+    historial:   ['id', 'fecha', 'usuario', 'accion', 'tabla', 'registro', 'detalle']
+  };
+  const NUM = new Set(['kg', 'costo', 'partida_n', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'tarifa', 'peso']);
+  const PREFIX = { oc_hilo: 'OCH', recibo_hilo: 'RHI', programa: 'PRG', rem_tejido: 'RTJ', rem_acabado: 'RAC', embarque: 'EMB', catalogos: 'CAT', historial: 'HIS' };
+  const LOCAL_KEY = 'aliltex_db_v1', CACHE_KEY = 'aliltex_cache_v1', CFG_KEY = 'aliltex_cfg_v1', PIN_KEY = 'aliltex_pin';
+  const TABLE_NAMES = { oc_hilo: 'Órdenes de hilo', recibo_hilo: 'Recepciones de hilo', programa: 'Programa de tejido', rem_tejido: 'Remisiones de tejido', rem_acabado: 'Remisiones de acabado', embarque: 'Embarques', catalogos: 'Catálogos', historial: 'Historial' };
+  const EMB_STATUS = ['Pendiente por procesar', 'En proceso de tejido', 'En proceso de acabado', 'Pendiente de envio', 'Enviado'];
+
+  /* ---------- Utilidades ---------- */
+  const $ = id => document.getElementById(id);
+  const nf = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 2 });
+  const nf0 = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 0 });
+  const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+  const num = v => { const n = parseFloat(String(v ?? '').replace(/[$,\s]/g, '')); return isFinite(n) ? n : 0; };
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const fdate = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
+  const kg = v => nf.format(num(v)) + ' kg';
+  const pct = v => isFinite(v) ? nf.format(v * 100) + '%' : '—';
+  const colorKey = c => String(c || '').trim().toLowerCase().split(/[\s\d]+/).filter(Boolean)[0] || '';
+  const uniq = a => [...new Set(a.filter(v => v !== '' && v != null))];
+
+  /* ---------- Configuración ---------- */
+  function cfg() {
+    let c = {};
+    try { c = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch (e) {}
+    const base = window.ALILTEX_CONFIG || {};
+    return { API_URL: (c.API_URL || base.API_URL || '').trim(), usuario: c.usuario || '' };
+  }
+  function setCfg(patch) { const c = Object.assign(cfg(), patch); localStorage.setItem(CFG_KEY, JSON.stringify(c)); }
+  const isRemote = () => /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(cfg().API_URL);
+
+  function pin(force) {
+    let p = '';
+    try { p = sessionStorage.getItem(PIN_KEY) || ''; } catch (e) {}
+    if (!p || force) {
+      p = String(window.prompt('PIN de acceso (Pedidos de Tela):') || '').trim();
+      if (p) try { sessionStorage.setItem(PIN_KEY, p); } catch (e) {}
+    }
+    return p;
+  }
+  const clearPin = () => { try { sessionStorage.removeItem(PIN_KEY); } catch (e) {} };
+
+  /* ---------- Capa de datos ---------- */
+  let DB = null;
+  const emptyDb = () => Object.fromEntries(Object.keys(TABLES).map(t => [t, []]));
+
+  function normalize(db) {
+    const out = emptyDb();
+    Object.keys(TABLES).forEach(t => {
+      (db && Array.isArray(db[t]) ? db[t] : []).forEach(r => {
+        const o = {};
+        TABLES[t].forEach(k => { let v = r[k]; if (v == null) v = ''; o[k] = NUM.has(k) ? (v === '' ? '' : num(v)) : String(v); });
+        if (!o.id) o.id = newId(t, out[t]);
+        out[t].push(o);
+      });
+    });
+    return out;
+  }
+  function newId(t, rows) {
+    const pre = PREFIX[t] || 'REG';
+    let max = 0;
+    (rows || (DB && DB[t]) || []).forEach(r => { const m = String(r.id || '').match(/-(\d+)$/); if (m) max = Math.max(max, +m[1]); });
+    return pre + '-' + String(max + 1).padStart(4, '0') + (isRemote() ? '-' + Math.random().toString(36).slice(2, 5) : '');
+  }
+
+  async function api(action, payload) {
+    const url = cfg().API_URL;
+    const p = pin();
+    let r;
+    if (payload === undefined) {
+      r = await fetch(url + '?' + new URLSearchParams({ action, pin: p }), { cache: 'no-store', redirect: 'follow' });
+    } else {
+      r = await fetch(url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: new URLSearchParams({ action, pin: p, payload: JSON.stringify(payload) }) });
+    }
+    if (!r.ok) throw Error('Error HTTP ' + r.status);
+    const d = await r.json();
+    if (!d.ok) { if (/PIN/i.test(d.error || '')) clearPin(); throw Error(d.error || 'Error del servidor'); }
+    return d;
+  }
+
+  async function load() {
+    if (isRemote()) {
+      try {
+        const d = await api('all');
+        DB = normalize(d.data);
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), db: DB })); } catch (e) {}
+        return DB;
+      } catch (err) {
+        let c = null; try { c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (e) {}
+        if (c && c.db) { DB = normalize(c.db); DB.__stale = err.message; return DB; }
+        throw err;
+      }
+    }
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null'); } catch (e) {}
+    DB = normalize(local || window.ALILTEX_SEED || emptyDb());
+    if (!local) persistLocal();
+    return DB;
+  }
+  function persistLocal() { if (!isRemote()) try { localStorage.setItem(LOCAL_KEY, JSON.stringify(DB)); } catch (e) { console.warn(e); } }
+
+  function logLocal(accion, tabla, registro, detalle) {
+    if (tabla === 'historial') return;
+    DB.historial.unshift({ id: newId('historial'), fecha: new Date().toISOString().replace('T', ' ').slice(0, 19), usuario: cfg().usuario || 'local', accion, tabla, registro, detalle: String(detalle || '').slice(0, 300) });
+    if (DB.historial.length > 2000) DB.historial.length = 2000;
+  }
+
+  /** Guarda (alta o cambio) uno o varios registros. */
+  async function save(table, rows) {
+    const pool = DB[table].slice();
+    rows = (Array.isArray(rows) ? rows : [rows]).map(r => {
+      const o = {}; TABLES[table].forEach(k => { const v = r[k] ?? ''; o[k] = NUM.has(k) ? (v === '' ? '' : num(v)) : String(v).trim(); });
+      if (!o.id) { o.id = newId(table, pool); pool.push(o); }
+      return o;
+    });
+    if (isRemote()) await api('upsert', { table, rows, usuario: cfg().usuario });
+    rows.forEach(o => {
+      const i = DB[table].findIndex(x => x.id === o.id);
+      if (i >= 0) DB[table][i] = o; else DB[table].push(o);
+      logLocal(i >= 0 ? 'cambio' : 'alta', table, o.id, JSON.stringify(o));
+    });
+    persistLocal();
+    return rows;
+  }
+  async function remove(table, id) {
+    if (isRemote()) await api('delete', { table, id, usuario: cfg().usuario });
+    const i = DB[table].findIndex(x => x.id === id);
+    if (i >= 0) { logLocal('borrar', table, id, JSON.stringify(DB[table][i])); DB[table].splice(i, 1); }
+    persistLocal();
+  }
+  async function restore(db) {
+    const clean = normalize(db);
+    if (isRemote()) await api('restore', { data: clean, usuario: cfg().usuario });
+    DB = clean; persistLocal();
+  }
+  function resetLocal() { localStorage.removeItem(LOCAL_KEY); }
+
+  /* ---------- Catálogos ---------- */
+  const cat = tipo => (DB ? DB.catalogos : []).filter(c => c.tipo === tipo && c.activo !== 'NO');
+  const catValues = tipo => cat(tipo).map(c => c.valor);
+  const catExtra = (tipo, valor) => { const c = cat(tipo).find(x => x.valor === valor); return c ? c.extra : ''; };
+
+  /* ---------- Cálculos de la cadena ---------- */
+  const kgTej = r => num(r.kg_jr) + num(r.kg_cr);
+  const rollosTej = r => num(r.rollos_jr) + num(r.rollos_cr);
+  const importeTej = r => num(r.kg_jr) * num(r.tarifa_jr) + num(r.kg_cr) * num(r.tarifa_cr);
+  const kgAca = r => num(r.kg_jr) + num(r.kg_cr);
+  const importeAca = r => kgAca(r) * num(r.tarifa);
+  const acaRecibido = r => /recib/i.test(r.estatus);
+  const danado = r => /barrado total|dañad|danad|rechaz/i.test(r.comentarios || '');
+  const embEnviado = r => /enviado|embarcado/i.test(r.estatus);
+
+  /** Órdenes de hilo con recibido, saldo y estado. */
+  function ocHilo() {
+    return DB.oc_hilo.map(o => {
+      const recs = DB.recibo_hilo.filter(r => r.pedido === o.pedido && String(r.partida || 1) === String(o.partida || 1));
+      const recibido = recs.reduce((s, r) => s + num(r.kg), 0);
+      const saldo = recibido - num(o.kg);
+      const tol = Math.max(0.5, num(o.kg) * 0.0005);
+      const estado = recibido === 0 ? 'Sin recibir' : saldo < -tol ? 'Parcial' : saldo > tol ? 'Excedido' : 'Completo';
+      return Object.assign({}, o, { recibido, saldo, estado, costo_total: num(o.kg) * num(o.costo), costo_recibido: recs.reduce((s, r) => s + num(r.kg) * num(r.costo || o.costo), 0), recepciones: recs.length, avance: num(o.kg) ? recibido / num(o.kg) : 0 });
+    });
+  }
+
+  /** Pedidos de acabado que pertenecen a un pedido (hilo, tejido o acabado). */
+  function acabadoPOsOf(pedido) {
+    if (!pedido) return null;
+    const s = new Set([pedido]);
+    DB.programa.forEach(p => { if (p.pedido_hilo === pedido || p.pedido_tejido === pedido || p.pedido_acabado === pedido) { s.add(p.pedido_acabado); s.add(p.pedido_tejido); } });
+    s.delete('');
+    return s;
+  }
+
+  /** Avance del programa por pedido de acabado + color. */
+  function programaAvance() {
+    return DB.programa.map(p => {
+      const pos = new Set([p.pedido_acabado, p.pedido_tejido].filter(Boolean));
+      const ck = colorKey(p.color);
+      const match = r => pos.has(r.pedido) && colorKey(r.color) === ck;
+      const tej = DB.rem_tejido.filter(match);
+      const aca = DB.rem_acabado.filter(match);
+      const emb = DB.embarque.filter(r => pos.has(r.po) && colorKey(r.color) === ck);
+      const kgTejido = tej.reduce((s, r) => s + kgTej(r), 0);
+      const kgEnviadoAca = aca.reduce((s, r) => s + kgAca(r), 0);
+      const kgAcabado = aca.filter(acaRecibido).reduce((s, r) => s + kgAca(r), 0);
+      const kgDanado = aca.filter(danado).reduce((s, r) => s + kgAca(r), 0);
+      const kgEmb = emb.filter(embEnviado).reduce((s, r) => s + num(r.kg), 0);
+      const kgEmbTotal = emb.reduce((s, r) => s + num(r.kg), 0);
+      const prog = num(p.kg);
+      const base = Math.max(kgAcabado, kgEnviadoAca, kgEmb);
+      const estado = base === 0 && kgTejido === 0 ? 'Sin iniciar' : kgEmb >= prog * 0.97 ? 'Completo' : kgEmb > 0 ? 'Entrega parcial' : kgAcabado > 0 || kgEnviadoAca > 0 ? 'En acabado' : 'En tejido';
+      return Object.assign({}, p, { kgTejido, kgEnviadoAca, kgAcabado, kgDanado, kgEmb, kgEmbTotal, pendiente: Math.max(0, prog - Math.max(kgAcabado, kgEmb)), avance: prog ? Math.max(kgAcabado, kgEmb) / prog : 0, estado, nTej: tej.length, nAca: aca.length, nEmb: emb.length });
+    });
+  }
+
+  /** Trazabilidad por partida (lote): tejido → acabado → embarque. */
+  function partidas() {
+    const map = new Map();
+    const get = k => { if (!map.has(k)) map.set(k, { partida: k, pedido: '', color: '', tejido: null, acabado: null, embarque: null }); return map.get(k); };
+    DB.rem_tejido.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.tejido = r; p.pedido = p.pedido || r.pedido; p.color = p.color || r.color; });
+    DB.rem_acabado.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.acabado = r; p.pedido = p.pedido || r.pedido; p.color = p.color || r.color; });
+    DB.embarque.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.embarque = r; p.pedido = p.pedido || r.po; p.color = p.color || r.color; });
+    return [...map.values()].map(p => {
+      const kt = p.tejido ? kgTej(p.tejido) : 0, ka = p.acabado ? kgAca(p.acabado) : 0, ke = p.embarque ? num(p.embarque.kg) : 0;
+      return Object.assign(p, { kgTejido: kt, kgAcabado: ka, kgEmbarque: ke, mermaAcabado: kt && ka ? 1 - ka / kt : NaN });
+    });
+  }
+
+  /** Resumen de la cadena completa (opcionalmente filtrada). */
+  function cadena(f) {
+    f = f || {};
+    const pos = acabadoPOsOf(f.pedido);
+    const inPO = p => !pos || pos.has(p);
+    const hiloPOs = f.pedido ? new Set(DB.programa.filter(p => pos.has(p.pedido_acabado) || p.pedido_hilo === f.pedido).map(p => p.pedido_hilo).concat([f.pedido])) : null;
+    const ck = f.color ? colorKey(f.color) : '';
+    const okC = c => !ck || colorKey(c) === ck;
+    const okD = d => (!f.desde || (d && d >= f.desde)) && (!f.hasta || (d && d <= f.hasta));
+    const dateless = d => !f.desde && !f.hasta ? true : okD(d);
+    const oc = ocHilo().filter(o => !hiloPOs || hiloPOs.has(o.pedido));
+    const rec = DB.recibo_hilo.filter(r => (!hiloPOs || hiloPOs.has(r.pedido)) && dateless(r.fecha));
+    const tej = DB.rem_tejido.filter(r => inPO(r.pedido) && okC(r.color) && dateless(r.fecha));
+    const aca = DB.rem_acabado.filter(r => inPO(r.pedido) && okC(r.color) && dateless(r.fecha_recibo || r.fecha_envio));
+    const emb = DB.embarque.filter(r => inPO(r.po) && okC(r.color) && dateless(r.fecha_embarque || r.fecha_acabado));
+    const prog = DB.programa.filter(p => inPO(p.pedido_acabado) && okC(p.color));
+    const s = {
+      oc, rec, tej, aca, emb, prog,
+      kgOrdenado: oc.reduce((a, o) => a + num(o.kg), 0),
+      kgRecibido: rec.reduce((a, r) => a + num(r.kg), 0),
+      costoHilo: rec.reduce((a, r) => a + num(r.kg) * num(r.costo), 0),
+      kgProgramado: prog.reduce((a, p) => a + num(p.kg), 0),
+      kgTejido: tej.reduce((a, r) => a + kgTej(r), 0),
+      costoTejido: tej.reduce((a, r) => a + importeTej(r), 0),
+      kgAcabadoEnv: aca.reduce((a, r) => a + kgAca(r), 0),
+      kgAcabado: aca.filter(acaRecibido).reduce((a, r) => a + kgAca(r), 0),
+      costoAcabado: aca.reduce((a, r) => a + importeAca(r), 0),
+      kgDanado: aca.filter(danado).reduce((a, r) => a + kgAca(r), 0),
+      kgEmbarcado: emb.filter(embEnviado).reduce((a, r) => a + num(r.kg), 0),
+      kgEmbTotal: emb.reduce((a, r) => a + num(r.kg), 0)
+    };
+    // Merma de acabado solo sobre partidas que tienen tejido y acabado (comparación justa)
+    const ps = partidas().filter(p => p.tejido && p.acabado && inPO(p.pedido) && okC(p.color));
+    s.partidasComparadas = ps.length;
+    s.kgTejComparado = ps.reduce((a, p) => a + p.kgTejido, 0);
+    s.kgAcaComparado = ps.reduce((a, p) => a + p.kgAcabado, 0);
+    s.mermaAcabado = s.kgTejComparado ? 1 - s.kgAcaComparado / s.kgTejComparado : NaN;
+    s.excedenteHilo = oc.reduce((a, o) => a + Math.max(0, o.saldo), 0);
+    s.pendienteHilo = oc.reduce((a, o) => a + Math.max(0, -o.saldo), 0);
+    return s;
+  }
+
+  /* ---------- Pantalla: menú lateral y estado ---------- */
+  const NAV = [
+    ['PEDIDOS DE TELA', [['hilo.html', 'Órdenes de hilo'], ['programa.html', 'Programa de tejido'], ['tejido.html', 'Remisiones de tejido'], ['acabado.html', 'Remisiones de acabado'], ['embarque.html', 'Embarques']]],
+    ['ANÁLISIS', [['dashboard.html', 'Dashboard'], ['trazabilidad.html', 'Trazabilidad'], ['database.html', 'Base de datos']]],
+    ['SISTEMA', [['admin.html', 'Administración']]]
+  ];
+  function shell(active) {
+    const aside = document.querySelector('aside');
+    if (aside) {
+      aside.innerHTML = '<div class="brand"><img alt="JV International Solutions Inc." src="Logo_JV%20International.png"/></div>' +
+        NAV.map(([g, items]) => '<div class="group">' + g + '</div><nav>' + items.map(([h, t]) => '<a href="' + h + '"' + (h === active ? ' class="active"' : '') + '>' + t + '</a>').join('') + '</nav>').join('') +
+        '<div class="side-foot">Proveedor: <b>Aliltex</b><br>Datos: <b id="sideMode">' + (isRemote() ? 'Google Drive' : 'Local (navegador)') + '</b></div>';
+    }
+  }
+  function setStatus(state, text) {
+    const el = $('status'); if (!el) return;
+    el.innerHTML = '<span class="dot ' + (state || '') + '"></span><span>' + esc(text) + '</span>';
+  }
+  function msg(text, kind, id) {
+    const el = $(id || 'msg'); if (!el) return;
+    el.className = 'msg ' + (text ? (kind || 'success') : '');
+    el.textContent = text || '';
+    if (text && kind !== 'error') setTimeout(() => { if (el.textContent === text) { el.className = 'msg'; el.textContent = ''; } }, 4500);
+  }
+  /** Arranque común de cada página. */
+  async function boot(active, render) {
+    shell(active);
+    setStatus('', 'Conectando…');
+    try {
+      await load();
+      if (DB.__stale) setStatus('bad', 'Sin conexión · mostrando copia guardada');
+      else setStatus('ok', isRemote() ? 'Conectado a Google Drive' : 'Modo local · ' + (localStorage.getItem(LOCAL_KEY) ? 'datos en este navegador' : 'datos de ejemplo'));
+      render();
+    } catch (e) {
+      setStatus('bad', 'Error de conexión');
+      msg('No se pudo cargar la información: ' + e.message, 'error');
+      console.error(e);
+    }
+  }
+
+  /* ---------- Formularios y tablas genéricas ---------- */
+  function options(list, sel, blank) {
+    return (blank !== undefined ? '<option value="">' + esc(blank) + '</option>' : '') + list.map(v => { const [val, txt] = Array.isArray(v) ? v : [v, v]; return '<option value="' + esc(val) + '"' + (String(val) === String(sel ?? '') ? ' selected' : '') + '>' + esc(txt) + '</option>'; }).join('');
+  }
+  function fieldHtml(f, prefix) {
+    const id = prefix + f.k;
+    const lab = '<label for="' + id + '">' + esc(f.l.toUpperCase()) + (f.req ? ' *' : '') + '</label>';
+    let inp;
+    if (f.t === 'select') inp = '<select id="' + id + '"></select>';
+    else if (f.t === 'textarea') inp = '<textarea id="' + id + '" rows="2"></textarea>';
+    else inp = '<input id="' + id + '" type="' + (f.t || 'text') + '"' + (f.t === 'number' ? ' step="any" min="0"' : '') + (f.list ? ' list="' + id + '_dl"' : '') + (f.ph ? ' placeholder="' + esc(f.ph) + '"' : '') + (f.ro ? ' readonly' : '') + '/>' + (f.list ? '<datalist id="' + id + '_dl"></datalist>' : '');
+    return '<div class="' + (f.span ? 'span' + f.span : '') + '">' + lab + inp + (f.hint ? '<div class="hint">' + esc(f.hint) + '</div>' : '') + '</div>';
+  }
+  function fmtCell(c, r) {
+    let v = c.f ? c.f(r) : r[c.k];
+    if (c.html) return c.html(r, v);
+    switch (c.fmt) {
+      case 'kg': return v === '' || v == null ? '' : nf.format(num(v));
+      case 'int': return v === '' || v == null ? '' : nf0.format(num(v));
+      case 'money': return v === '' || v == null ? '' : money.format(num(v));
+      case 'pct': return pct(v);
+      case 'date': return fdate(v);
+      default: return esc(v);
+    }
+  }
+  function statusTag(v) {
+    const s = String(v || '');
+    const cls = /complet|recibid|enviado|buen|activo|^si$/i.test(s) ? '' : /exced|barrado|rechaz|dañ|error/i.test(s) ? 'bad' : /parcial|pendiente|proceso|irregular|acabado|tejido/i.test(s) ? 'warn' : /sin /i.test(s) ? 'gray' : 'blue';
+    return s ? '<span class="tag ' + cls + '">' + esc(s) + '</span>' : '';
+  }
+  function toCsv(cols, rows) {
+    const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    return '\ufeff' + [cols.map(c => q(c.l)).join(','), ...rows.map(r => cols.map(c => { const v = c.f ? c.f(r) : r[c.k]; return q(typeof v === 'number' ? Math.round(v * 1000) / 1000 : v); }).join(','))].join('\r\n');
+  }
+  function download(name, text, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/csv;charset=utf-8' }));
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  /** Tabla con orden, búsqueda, totales, exportación y acciones. */
+  function table(opts) {
+    // opts: mount, title, sub, cols, rows(), totals:[k], onEdit(row), onDelete(row), csv:'nombre', search:true, extraHead:html, pageSize
+    const root = typeof opts.mount === 'string' ? $(opts.mount) : opts.mount;
+    const st = { sort: opts.sort || null, dir: opts.dir || 1, q: '', page: 0, size: opts.pageSize || 100 };
+    root.innerHTML = '<div class="head"><div><h2>' + esc(opts.title) + '</h2>' + (opts.sub ? '<p>' + esc(opts.sub) + '</p>' : '') + '</div><div class="row no-print">' + (opts.extraHead || '') +
+      (opts.search !== false ? '<input class="tq" placeholder="Buscar…" style="width:190px;height:34px"/>' : '') +
+      (opts.csv ? '<button class="export small tcsv" type="button">Exportar CSV</button>' : '') + '</div></div><div class="wrap"><table><thead></thead><tbody></tbody><tfoot></tfoot></table><div class="empty" hidden>Sin registros.</div></div><div class="pager hint" hidden></div>';
+    const thead = root.querySelector('thead'), tbody = root.querySelector('tbody'), tfoot = root.querySelector('tfoot'), empty = root.querySelector('.empty'), pager = root.querySelector('.pager');
+    const acts = opts.onEdit || opts.onDelete || opts.actions;
+    function current() {
+      let rows = opts.rows();
+      if (st.q) { const q = st.q.toLowerCase(); rows = rows.filter(r => opts.cols.some(c => String(c.f ? c.f(r) : r[c.k] ?? '').toLowerCase().includes(q))); }
+      if (st.sort) { const c = opts.cols.find(x => x.k === st.sort); const g = r => c.f ? c.f(r) : r[c.k]; rows = rows.slice().sort((a, b) => { const x = g(a), y = g(b); return (typeof x === 'number' || typeof y === 'number' ? num(x) - num(y) : String(x ?? '').localeCompare(String(y ?? ''), 'es', { numeric: true })) * st.dir; }); }
+      return rows;
+    }
+    function render() {
+      const rows = current();
+      thead.innerHTML = '<tr>' + opts.cols.map(c => '<th data-k="' + c.k + '" class="' + (c.num ? 'num' : '') + '">' + esc(c.l.toUpperCase()) + (st.sort === c.k ? (st.dir > 0 ? ' ▲' : ' ▼') : '') + '</th>').join('') + (acts ? '<th class="no-print"></th>' : '') + '</tr>';
+      const pages = Math.max(1, Math.ceil(rows.length / st.size)); st.page = Math.min(st.page, pages - 1);
+      const slice = rows.slice(st.page * st.size, st.page * st.size + st.size);
+      tbody.innerHTML = slice.map(r => '<tr data-id="' + esc(r.id) + '">' + opts.cols.map(c => '<td class="' + (c.num ? 'num' : '') + '">' + fmtCell(c, r) + '</td>').join('') +
+        (acts ? '<td class="no-print" style="text-align:right">' + (opts.actions ? opts.actions(r) : '') + (opts.onEdit ? '<button class="light small" data-a="edit" type="button">Editar</button> ' : '') + (opts.onDelete ? '<button class="danger small" data-a="del" type="button">Borrar</button>' : '') + '</td>' : '') + '</tr>').join('');
+      if (opts.totals && rows.length) {
+        tfoot.innerHTML = '<tr>' + opts.cols.map((c, i) => '<td class="' + (c.num ? 'num' : '') + '">' + (i === 0 ? 'Totales (' + nf0.format(rows.length) + ')' : opts.totals.includes(c.k) ? fmtCell(Object.assign({}, c, { f: null, html: null }), { [c.k]: rows.reduce((s, r) => s + num(c.f ? c.f(r) : r[c.k]), 0) }) : '') + '</td>').join('') + (acts ? '<td></td>' : '') + '</tr>';
+      } else tfoot.innerHTML = '';
+      empty.hidden = rows.length > 0;
+      pager.hidden = pages <= 1;
+      pager.innerHTML = 'Página ' + (st.page + 1) + ' de ' + pages + ' · ' + nf0.format(rows.length) + ' registros <span class="row"><button class="light small" data-p="-1" type="button">Anterior</button><button class="light small" data-p="1" type="button">Siguiente</button></span>';
+    }
+    thead.addEventListener('click', e => { const th = e.target.closest('th[data-k]'); if (!th) return; const k = th.dataset.k; st.dir = st.sort === k ? -st.dir : 1; st.sort = k; render(); });
+    tbody.addEventListener('click', e => {
+      const b = e.target.closest('button[data-a]'); if (!b) return;
+      const id = b.closest('tr').dataset.id; const row = opts.rows().find(r => r.id === id); if (!row) return;
+      if (b.dataset.a === 'edit' && opts.onEdit) opts.onEdit(row);
+      else if (b.dataset.a === 'del' && opts.onDelete) opts.onDelete(row);
+      else if (opts.onAction) opts.onAction(b.dataset.a, row);
+    });
+    pager.addEventListener('click', e => { const b = e.target.closest('button[data-p]'); if (!b) return; st.page = Math.max(0, st.page + +b.dataset.p); render(); });
+    const tq = root.querySelector('.tq'); if (tq) tq.addEventListener('input', () => { st.q = tq.value.trim(); st.page = 0; render(); });
+    const tc = root.querySelector('.tcsv'); if (tc) tc.addEventListener('click', () => download(opts.csv + '_' + today() + '.csv', toCsv(opts.cols, current())));
+    render();
+    return { render, current };
+  }
+
+  /** Formulario de alta/edición ligado a una tabla. */
+  function form(opts) {
+    // opts: mount, table, title, fields, defaults(), before(row)->row|throws, after(rows), cols per row
+    const root = typeof opts.mount === 'string' ? $(opts.mount) : opts.mount;
+    const pfx = 'f_' + opts.table + '_';
+    let editing = null;
+    root.classList.add('panel', 'form');
+    root.innerHTML = '<h2 class="ftitle"></h2><div class="msg" id="' + pfx + 'msg"></div><div class="grid">' + opts.fields.map(f => fieldHtml(f, pfx)).join('') + '</div>' + (opts.extra || '') +
+      '<div class="actions"><button class="light fcancel" type="button" hidden>Cancelar edición</button><button class="light freset" type="button">Limpiar</button><button class="primary fsave" type="button">Guardar</button></div>';
+    const el = k => $(pfx + k);
+    function fillOptions() {
+      opts.fields.forEach(f => {
+        if (f.t === 'select') { const cur = el(f.k).value; el(f.k).innerHTML = options(typeof f.opts === 'function' ? f.opts() : f.opts || [], cur, f.blank === false ? undefined : (f.blank || 'Selecciona…')); }
+        if (f.list) $(pfx + f.k + '_dl').innerHTML = options(typeof f.list === 'function' ? f.list() : f.list);
+      });
+    }
+    function setValues(row) {
+      fillOptions();
+      opts.fields.forEach(f => { const v = row[f.k] ?? ''; const e = el(f.k); if (f.t === 'select' && v !== '' && ![...e.options].some(o => o.value === String(v))) e.insertAdjacentHTML('beforeend', options([v])); e.value = v; });
+    }
+    function reset() {
+      editing = null;
+      setValues(opts.defaults ? opts.defaults() : {});
+      root.querySelector('.ftitle').textContent = opts.title;
+      root.querySelector('.fcancel').hidden = true;
+      if (opts.onReset) opts.onReset();
+    }
+    function read() {
+      const r = editing ? Object.assign({}, editing) : {};
+      opts.fields.forEach(f => { r[f.k] = el(f.k).value.trim(); });
+      return r;
+    }
+    async function doSave() {
+      const btn = root.querySelector('.fsave');
+      try {
+        let row = read();
+        const miss = opts.fields.filter(f => f.req && String(row[f.k] ?? '') === '').map(f => f.l);
+        if (miss.length) throw Error('Falta: ' + miss.join(', '));
+        let rows = opts.before ? opts.before(row, !!editing) : row;
+        btn.disabled = true;
+        const saved = await save(opts.table, rows);
+        msg(editing ? 'Cambios guardados.' : (saved.length > 1 ? saved.length + ' registros guardados.' : 'Registro guardado.'), 'success', pfx + 'msg');
+        reset();
+        if (opts.after) opts.after(saved);
+      } catch (e) { msg(e.message, 'error', pfx + 'msg'); }
+      finally { btn.disabled = false; }
+    }
+    root.querySelector('.fsave').addEventListener('click', doSave);
+    root.querySelector('.freset').addEventListener('click', reset);
+    root.querySelector('.fcancel').addEventListener('click', reset);
+    opts.fields.forEach(f => { if (f.onChange) el(f.k).addEventListener('change', () => f.onChange(el(f.k).value, el)); });
+    reset();
+    return {
+      edit(row) { editing = row; setValues(row); root.querySelector('.ftitle').textContent = 'Editar · ' + (opts.label ? opts.label(row) : row.id); root.querySelector('.fcancel').hidden = false; root.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (opts.onEdit) opts.onEdit(row); },
+      reset, el, refresh: fillOptions, read
+    };
+  }
+
+  async function confirmDelete(table, row, label, after) {
+    if (!window.confirm('¿Borrar ' + label + '? Esta acción queda en el historial.')) return;
+    try { await remove(table, row.id); msg('Registro borrado.', 'success'); if (after) after(); }
+    catch (e) { msg(e.message, 'error'); }
+  }
+
+  /* ---------- Gráficas (mismo estilo que Dashboard de Costura) ---------- */
+  function vbars(el, data, unit) {
+    // data: [{label, value, cls}]
+    if (!data.length) { el.innerHTML = '<div class="empty">Sin datos</div>'; return; }
+    const max = Math.max(...data.map(d => d.value), 1);
+    el.innerHTML = '<div class="bar-chart">' + data.map(d => '<div class="bar-col" title="' + esc(d.label) + ': ' + nf.format(d.value) + ' ' + (unit || '') + '"><div class="bar-val">' + (d.txt || nf0.format(d.value)) + '</div><div class="bar ' + (d.cls || '') + '" style="height:' + Math.max(1, d.value / max * 82) + '%"></div><div class="bar-label">' + esc(d.label) + '</div></div>').join('') + '</div>';
+  }
+  function hbars(el, data) {
+    // data: [{label, value, max?, txt, cls}]
+    if (!data.length) { el.innerHTML = '<div class="empty">Sin datos</div>'; return; }
+    const max = Math.max(...data.map(d => d.max || d.value), 1);
+    el.innerHTML = '<div class="hbars">' + data.map(d => '<div class="hrow" title="' + esc(d.title || d.label) + '"><div class="hlabel">' + esc(d.label) + '</div><div class="htrack"><div class="hfill ' + (d.cls || '') + '" style="width:' + Math.min(100, Math.max(0, d.value / (d.max || max) * 100)) + '%"></div></div><div class="hvalue">' + esc(d.txt || nf0.format(d.value)) + '</div></div>').join('') + '</div>';
+  }
+
+  window.AX = {
+    TABLES, TABLE_NAMES, EMB_STATUS, $, nf, nf0, money, num, esc, today, fdate, kg, pct, colorKey, uniq,
+    cfg, setCfg, isRemote, pin, clearPin, api, load, save, remove, restore, resetLocal,
+    get db() { return DB; },
+    cat, catValues, catExtra,
+    kgTej, rollosTej, importeTej, kgAca, importeAca, acaRecibido, danado, embEnviado,
+    ocHilo, programaAvance, partidas, cadena, acabadoPOsOf,
+    shell, setStatus, msg, boot, options, table, form, statusTag, toCsv, download, confirmDelete, vbars, hbars
+  };
+})();

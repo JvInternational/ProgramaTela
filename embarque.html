@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
+<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
+<title>Embarques | JV International</title>
+<link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
+<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
+</head><body><div class="app"><aside></aside><main>
+<header><div><h1>Embarques (salidas)</h1><p>Partidas terminadas que salen de Aliltex por orden de compra JV. Captura una o varias partidas a la vez y da seguimiento a su estatus.</p></div><div class="status" id="status">Conectando…</div></header>
+<div class="msg" id="msg"></div>
+<section class="kpis no-print" id="kpis"></section>
+<section id="eForm" class="no-print"></section>
+<section class="panel filters no-print"><h2>Lista de empaque</h2><div class="grid"><div><label for="lpPo">PO JV</label><select id="lpPo"></select></div><div><label for="lpSt">ESTATUS</label><select id="lpSt"></select></div><div class="span2" style="display:flex;align-items:end;gap:8px"><button class="primary" id="lpPrint" type="button">Imprimir lista</button><span class="hint">Filtra la tabla de abajo por PO y estatus e imprime (formato Hoja1 de Salidas).</span></div></div></section>
+<section class="panel" id="eTable"></section>
+<section class="charts no-print">
+  <article class="panel chart-card"><div class="card-head"><h3>Kilos por estatus</h3><span>kg</span></div><div class="chart" id="cSt"></div></article>
+  <article class="panel chart-card"><div class="card-head"><h3>Kilos por PO</h3><span>Enviado vs total</span></div><div class="chart" id="cPo"></div></article>
+</section></main></div>
+<script>
+'use strict';
+const {$, num, nf, today, statusTag, esc} = AX;
+let F, T;
+const lp={po:'',st:''};
+function rows(){return AX.db.embarque.filter(r=>(!lp.po||r.po===lp.po)&&(!lp.st||r.estatus===lp.st));}
+function kpis(){
+  const rs=AX.db.embarque;const s=a=>a.reduce((t,r)=>t+num(r.kg),0);const by=st=>rs.filter(r=>r.estatus===st);
+  const env=rs.filter(AX.embEnviado);
+  $('kpis').innerHTML=[['Partidas',rs.length,AX.uniq(rs.map(r=>r.po)).length+' órdenes JV'],['Kg totales',nf.format(s(rs)),'en todas las partidas'],['Enviado',nf.format(s(env)),env.length+' partidas'],['En acabado',nf.format(s(by('En proceso de acabado'))),by('En proceso de acabado').length+' partidas'],['En tejido',nf.format(s(by('En proceso de tejido'))),by('En proceso de tejido').length+' partidas'],['Por procesar / enviar',nf.format(s(by('Pendiente por procesar'))+s(by('Pendiente de envio'))),(by('Pendiente por procesar').length+by('Pendiente de envio').length)+' partidas']]
+   .map(([l,v,sub])=>'<div class="kpi"><div class="label">'+l+'</div><div class="value">'+v+'</div><div class="sub">'+sub+'</div></div>').join('');
+  AX.hbars($('cSt'),AX.EMB_STATUS.map(st=>({label:st,value:s(by(st)),txt:nf.format(s(by(st)))+' kg',cls:/Enviado/.test(st)?'':'warn'})));
+  const pos=AX.uniq(rs.map(r=>r.po)).sort().reverse();
+  AX.hbars($('cPo'),pos.map(p=>{const a=rs.filter(r=>r.po===p);return {label:p,value:s(a.filter(AX.embEnviado)),max:s(a),txt:nf.format(s(a.filter(AX.embEnviado)))+' / '+nf.format(s(a)),title:p+': enviado / total kg'};}));
+  $('lpPo').innerHTML=AX.options(pos,lp.po,'Todas');$('lpSt').innerHTML=AX.options(AX.EMB_STATUS,lp.st,'Todos');
+}
+function refresh(){kpis();T.render();F.refresh();}
+AX.boot('embarque.html',()=>{
+  F=AX.form({mount:'eForm',table:'embarque',title:'Nueva salida / embarque',label:r=>r.po+' · partida '+r.partida,
+    extra:'<div style="margin-top:12px"><label for="multi">VARIAS PARTIDAS A LA VEZ (una por línea; opcional: partida, kg)</label><textarea id="multi" rows="3" placeholder="200531\n200532, 488.5\n200533"></textarea><div class="hint">Si llenas esta lista, se crea una salida por partida con los mismos datos de arriba (el campo Partida se ignora).</div></div>',
+    fields:[{k:'po',l:'PO JV',req:1,list:()=>AX.uniq(AX.db.programa.map(p=>p.pedido_acabado).concat(AX.db.embarque.map(r=>r.po))).sort().reverse()},{k:'partida',l:'Partida',list:()=>AX.db.rem_acabado.filter(r=>!AX.db.embarque.some(e=>e.partida===r.partida)).map(r=>[r.partida,r.pedido+' · '+r.color+' · '+nf.format(AX.kgAca(r))+' kg']),
+        onChange:(v,el)=>{const a=AX.db.rem_acabado.find(r=>r.partida===v.trim());if(!a)return;if(!el('po').value)el('po').value=a.pedido;if(!el('color').value)el('color').value=a.color;el('kg').value=AX.kgAca(a);if(a.fecha_envio)el('fecha_acabado').value=a.fecha_envio;const t=AX.db.rem_tejido.find(r=>r.partida===a.partida);if(t&&t.fecha)el('fecha_tejido').value=t.fecha;if(AX.acaRecibido(a))el('estatus').value='Pendiente de envio';}},
+      {k:'color',l:'Color / tono',req:1,list:()=>AX.uniq(AX.db.embarque.map(r=>r.color).concat(AX.catValues('Color')))},{k:'kg',l:'Kg',t:'number',req:1},
+      {k:'nombre',l:'Nombre',list:()=>AX.catValues('Nombre embarque')},{k:'composicion',l:'Composición',list:()=>AX.uniq(AX.catValues('Composición').concat(AX.db.embarque.map(r=>r.composicion)))},{k:'peso',l:'Peso (g/m²)',t:'number'},{k:'ancho',l:'Ancho',list:()=>AX.uniq(AX.db.embarque.map(r=>r.ancho))},
+      {k:'fecha_tejido',l:'Fecha salida tejido',t:'date'},{k:'fecha_acabado',l:'Fecha salida acabado',t:'date'},{k:'fecha_embarque',l:'Fecha de embarque',t:'date'},{k:'estatus',l:'Estatus',t:'select',blank:false,opts:AX.EMB_STATUS}],
+    defaults:()=>({estatus:'Pendiente por procesar',nombre:'CARDIGAN JV',composicion:'30/1 ALGODÓN PDO',peso:180,ancho:'ABIERTO 170',kg:490}),
+    onReset:()=>{$('multi').value='';},
+    before:(r,ed)=>{r.po=r.po.toUpperCase();if(r.estatus==='Enviado'&&!r.fecha_embarque)r.fecha_embarque=today();
+      const lines=$('multi').value.split(/\n/).map(l=>l.trim()).filter(Boolean);
+      if(ed||!lines.length){if(!r.partida)throw Error('Captura la partida.');if(!ed&&AX.db.embarque.some(e=>e.partida===r.partida))throw Error('La partida '+r.partida+' ya está en embarques.');return r;}
+      const out=lines.map(l=>{const [p,k]=l.split(/[,;\t]/).map(x=>x.trim());return Object.assign({},r,{partida:p,kg:k?num(k):r.kg});});
+      const dup=out.find(o=>AX.db.embarque.some(e=>e.partida===o.partida));if(dup)throw Error('La partida '+dup.partida+' ya está en embarques.');return out;},
+    after:refresh});
+  T=AX.table({mount:'eTable',title:'Salidas',sub:'Cambia el estatus conforme avanza cada partida.',csv:'embarques',totals:['kg'],sort:'po',dir:-1,pageSize:250,
+    rows,
+    cols:[{k:'po',l:'PO JV'},{k:'color',l:'Color'},{k:'kg',l:'Kg',num:1,fmt:'kg'},{k:'nombre',l:'Nombre'},{k:'composicion',l:'Composición'},{k:'peso',l:'Peso',num:1},{k:'ancho',l:'Ancho'},{k:'partida',l:'Partida'},{k:'fecha_tejido',l:'Salida tejido',fmt:'date'},{k:'fecha_acabado',l:'Salida acabado',fmt:'date'},{k:'fecha_embarque',l:'Embarque',fmt:'date'},{k:'estatus',l:'Estatus',html:r=>statusTag(r.estatus)}],
+    actions:r=>{const i=AX.EMB_STATUS.indexOf(r.estatus);return i>=0&&i<AX.EMB_STATUS.length-1?'<button class="primary small" data-a="next" type="button" title="Pasar a: '+esc(AX.EMB_STATUS[i+1])+'">Avanzar</button> ':'';},
+    onAction:async(a,r)=>{if(a!=='next')return;const i=AX.EMB_STATUS.indexOf(r.estatus);const o=Object.assign({},AX.db.embarque.find(x=>x.id===r.id),{estatus:AX.EMB_STATUS[i+1]});
+      if(o.estatus==='En proceso de acabado'&&!o.fecha_tejido)o.fecha_tejido=today();if(o.estatus==='Pendiente de envio'&&!o.fecha_acabado)o.fecha_acabado=today();if(o.estatus==='Enviado'&&!o.fecha_embarque)o.fecha_embarque=today();
+      try{await AX.save('embarque',o);AX.msg('Partida '+o.partida+': '+o.estatus+'.');refresh();}catch(e){AX.msg(e.message,'error');}},
+    onEdit:r=>F.edit(AX.db.embarque.find(x=>x.id===r.id)),
+    onDelete:r=>AX.confirmDelete('embarque',r,'la partida '+r.partida,refresh)});
+  $('lpPo').addEventListener('change',e=>{lp.po=e.target.value;T.render();});
+  $('lpSt').addEventListener('change',e=>{lp.st=e.target.value;T.render();});
+  $('lpPrint').addEventListener('click',()=>window.print());
+  kpis();
+});
+
+</script></body></html>

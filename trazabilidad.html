@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
+<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
+<title>Trazabilidad | JV International</title>
+<link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
+<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
+</head><body><div class="app"><aside></aside><main>
+<header><div><h1>Trazabilidad</h1><p>Sigue un pedido o una partida de principio a fin: hilo comprado, recibido, tejido, acabado y embarcado, con la merma de cada paso.</p></div><div class="status" id="status">Conectando…</div></header>
+<div class="msg" id="msg"></div>
+<section class="panel filters">
+  <h2>Buscar</h2>
+  <div class="grid">
+    <div class="span2"><label for="q">PEDIDO (HILO, TEJIDO, ACABADO O PO JV)</label><input id="q" list="qDl" placeholder="Ej. P01662 o P01675"/><datalist id="qDl"></datalist></div>
+    <div><label for="qp">O PARTIDA (LOTE)</label><input id="qp" list="qpDl" placeholder="Ej. 200531"/><datalist id="qpDl"></datalist></div>
+    <div style="display:flex;align-items:end"><button class="primary" id="go" type="button">Ver trazabilidad</button></div>
+  </div>
+</section>
+<section class="panel" id="flowWrap" hidden><div class="head"><div><h2 id="flowTitle"></h2><p id="flowSub"></p></div></div><div class="flow" id="flow"></div></section>
+<div id="detail"></div>
+<section class="panel" id="pTable"></section></main></div>
+<script>
+'use strict';
+const {$, num, nf, pct, esc, fdate, statusTag} = AX;
+function step(l,v,sub){return '<div class="step"><div class="sl">'+l+'</div><div class="sv">'+v+'</div><div class="hint">'+sub+'</div></div>';}
+function mini(title,cols,rows){
+  if(!rows.length)return '';
+  return '<section class="panel"><div class="head"><h2>'+esc(title)+' ('+rows.length+')</h2></div><div class="wrap" style="max-height:320px"><table><thead><tr>'+cols.map(c=>'<th class="'+(c[2]?'num':'')+'">'+esc(c[0].toUpperCase())+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map(r=>'<tr>'+cols.map(c=>'<td class="'+(c[2]?'num':'')+'">'+(c[3]?c[3](r):c[2]?nf.format(num(r[c[1]])):esc(r[c[1]]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></section>';
+}
+function byPedido(p){
+  p=p.trim().toUpperCase();if(!p)return;
+  const s=AX.cadena({pedido:p});
+  $('flowWrap').hidden=false;$('flowTitle').textContent='Pedido '+p;
+  const chain=AX.db.programa.filter(x=>[x.pedido_hilo,x.pedido_tejido,x.pedido_acabado].includes(p));
+  $('flowSub').textContent=chain.length?'Cadena: hilo '+(AX.uniq(chain.map(x=>x.pedido_hilo)).join(', ')||'—')+' → tejido '+(AX.uniq(chain.map(x=>x.pedido_tejido)).join(', ')||'—')+' → acabado '+AX.uniq(chain.map(x=>x.pedido_acabado)).join(', '):'Sin programa ligado; se muestran los movimientos con este número.';
+  $('flow').innerHTML=step('Hilo ordenado',nf.format(s.kgOrdenado)+' kg',s.oc.length+' partidas de OC')+
+    step('Hilo recibido',nf.format(s.kgRecibido)+' kg',s.rec.length+' remisiones · '+(s.kgOrdenado?pct(s.kgRecibido/s.kgOrdenado)+' del ordenado':''))+
+    step('Tejido',nf.format(s.kgTejido)+' kg',s.tej.length+' partidas · programado '+nf.format(s.kgProgramado)+' kg'+(s.kgRecibido&&s.kgTejido?' · '+pct(s.kgTejido/s.kgRecibido)+' del hilo':''))+
+    step('Acabado',nf.format(s.kgAcabado)+' kg',s.aca.length+' partidas · merma '+pct(s.mermaAcabado)+' · dañado '+nf.format(s.kgDanado)+' kg')+
+    step('Embarcado',nf.format(s.kgEmbarcado)+' kg',s.emb.length+' partidas en salidas ('+nf.format(s.kgEmbTotal)+' kg)');
+  $('detail').innerHTML=
+    mini('Órdenes de hilo',[['Pedido','pedido'],['Proveedor','proveedor'],['Descripción','descripcion'],['Ordenado','kg',1],['Recibido','recibido',1],['Saldo','saldo',1],['Estado','estado',0,r=>statusTag(r.estado)]],s.oc)+
+    mini('Recepciones de hilo',[['Fecha','fecha',0,r=>fdate(r.fecha)],['Pedido','pedido'],['Remisión','remision'],['Kg','kg',1]],s.rec)+
+    mini('Programa',[['Ped. acabado','pedido_acabado'],['Tela','tela'],['Color','color'],['Kg','kg',1]],s.prog)+
+    mini('Remisiones de tejido',[['Remisión','remision'],['Pedido','pedido'],['Partida','partida'],['Color','color'],['Kg','x',1,r=>nf.format(AX.kgTej(r))]],s.tej)+
+    mini('Remisiones de acabado',[['Remisión','remision'],['Pedido','pedido'],['Partida','partida'],['Color','color'],['Kg','x',1,r=>nf.format(AX.kgAca(r))],['Estatus','estatus',0,r=>statusTag(r.estatus)],['Calidad','comentarios',0,r=>statusTag(r.comentarios)]],s.aca)+
+    mini('Embarques',[['PO','po'],['Partida','partida'],['Color','color'],['Kg','kg',1],['Estatus','estatus',0,r=>statusTag(r.estatus)]],s.emb);
+}
+function byPartida(p){
+  p=p.trim();const x=AX.partidas().find(r=>r.partida===p);
+  $('flowWrap').hidden=false;$('flowTitle').textContent='Partida '+p;
+  if(!x){$('flowSub').textContent='No se encontró la partida.';$('flow').innerHTML='';$('detail').innerHTML='';return;}
+  const prog=AX.db.programa.find(r=>r.pedido_acabado===x.pedido&&AX.colorKey(r.color)===AX.colorKey(x.color));
+  $('flowSub').textContent='Pedido '+x.pedido+' · '+x.color+(prog&&prog.pedido_hilo?' · hilo de la orden '+prog.pedido_hilo:'');
+  $('flow').innerHTML=step('Hilo',prog&&prog.pedido_hilo?prog.pedido_hilo:'—','orden de hilo ligada')+
+    step('Tejido',x.tejido?nf.format(x.kgTejido)+' kg':'—',x.tejido?'remisión '+esc(x.tejido.remision)+' · '+AX.rollosTej(x.tejido)+' rollos':'sin remisión de tejido')+
+    step('Acabado',x.acabado?nf.format(x.kgAcabado)+' kg':'—',x.acabado?'remisión '+esc(x.acabado.remision)+' · '+esc(x.acabado.estatus)+' · '+esc(x.acabado.comentarios||''):'sin remisión de acabado')+
+    step('Merma acabado',pct(x.mermaAcabado),x.tejido&&x.acabado?nf.format(x.kgTejido-x.kgAcabado)+' kg':'falta tejido o acabado')+
+    step('Embarque',x.embarque?nf.format(x.kgEmbarque)+' kg':'—',x.embarque?esc(x.embarque.estatus)+' · PO '+esc(x.embarque.po):'sin salida');
+  $('detail').innerHTML='';
+}
+AX.boot('trazabilidad.html',()=>{
+  const d=AX.db;
+  $('qDl').innerHTML=AX.options(AX.uniq(d.oc_hilo.map(o=>o.pedido).concat(d.programa.map(p=>p.pedido_tejido),d.programa.map(p=>p.pedido_acabado),d.embarque.map(e=>e.po))).sort().reverse());
+  const ps=AX.partidas();
+  $('qpDl').innerHTML=AX.options(ps.map(p=>p.partida).sort().reverse());
+  $('go').addEventListener('click',()=>{$('qp').value.trim()?byPartida($('qp').value):byPedido($('q').value);});
+  $('q').addEventListener('change',()=>{$('qp').value='';byPedido($('q').value);});
+  $('qp').addEventListener('change',()=>{if($('qp').value.trim())byPartida($('qp').value);});
+  const u=new URLSearchParams(location.search);if(u.get('pedido')){$('q').value=u.get('pedido');byPedido(u.get('pedido'));}if(u.get('partida')){$('qp').value=u.get('partida');byPartida(u.get('partida'));}
+  AX.table({mount:'pTable',title:'Trazabilidad por partida',sub:'Cada lote con sus kilos en tejido, acabado y embarque. Merma = 1 − acabado / tejido.',csv:'trazabilidad_partidas',totals:['kgTejido','kgAcabado','kgEmbarque'],sort:'partida',dir:-1,
+    rows:()=>AX.partidas().map(p=>Object.assign({id:p.partida,etapa:p.embarque?p.embarque.estatus:p.acabado?(AX.acaRecibido(p.acabado)?'Acabado recibido':'En acabado'):'Tejido',calidad:p.acabado?p.acabado.comentarios:''},p)),
+    cols:[{k:'partida',l:'Partida'},{k:'pedido',l:'Pedido'},{k:'color',l:'Color'},{k:'kgTejido',l:'Kg tejido',num:1,fmt:'kg'},{k:'kgAcabado',l:'Kg acabado',num:1,fmt:'kg'},{k:'mermaAcabado',l:'Merma',num:1,fmt:'pct'},{k:'kgEmbarque',l:'Kg embarque',num:1,fmt:'kg'},{k:'calidad',l:'Calidad',html:r=>statusTag(r.calidad)},{k:'etapa',l:'Etapa actual',html:r=>statusTag(r.etapa)}],
+    actions:()=>'<button class="light small" data-a="ver" type="button">Ver</button>',
+    onAction:(a,r)=>{$('qp').value=r.partida;byPartida(r.partida);window.scrollTo({top:0,behavior:'smooth'});}});
+});
+
+</script></body></html>

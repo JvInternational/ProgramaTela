@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
+<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
+<title>Órdenes de hilo | JV International</title>
+<link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
+<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
+</head><body><div class="app"><aside></aside><main>
+<header><div><h1>Órdenes de compra de hilo</h1><p>Requisición de hilo y remisiones de recibo. El hilo recibido casi nunca es igual al ordenado: aquí se controla el saldo real de cada orden.</p></div><div class="status" id="status">Conectando…</div></header>
+<div class="msg" id="msg"></div>
+<div class="tabs" id="tabs"><button class="on" data-t="oc" type="button">Órdenes de compra</button><button data-t="rec" type="button">Recepciones (remisiones de hilo)</button></div>
+<section class="kpis" id="kpis"></section>
+<div id="p-oc">
+  <section id="ocForm"></section>
+  <section class="panel" id="ocTable"></section>
+</div>
+<div id="p-rec" hidden>
+  <section id="recForm"></section>
+  <section class="panel" id="recTable"></section>
+</div></main></div>
+<script>
+'use strict';
+const {$, num, nf, money, kg, today, statusTag} = AX;
+let ocF, recF, ocT, recT;
+function tab(t){document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$('p-oc').hidden=t!=='oc';$('p-rec').hidden=t!=='rec';}
+function kpis(){
+  const oc=AX.ocHilo();const ord=oc.reduce((s,o)=>s+num(o.kg),0),rec=oc.reduce((s,o)=>s+o.recibido,0);
+  const pend=oc.reduce((s,o)=>s+Math.max(0,-o.saldo),0),exc=oc.reduce((s,o)=>s+Math.max(0,o.saldo),0),cost=oc.reduce((s,o)=>s+o.costo_recibido,0);
+  $('kpis').innerHTML=[['Órdenes',AX.uniq(oc.map(o=>o.pedido)).length,oc.length+' partidas'],['Total ordenado',nf.format(ord),'kg'],['Total recibido',nf.format(rec),AX.pct(ord?rec/ord:0)+' del ordenado'],['Pendiente real',nf.format(pend),'kg por recibir'],['Excedente',nf.format(exc),'kg recibidos de más'],['Costo recibido',money.format(cost),'MXN']]
+    .map(([l,v,s],i)=>'<div class="kpi'+(i===4&&exc>0?' warn':'')+'"><div class="label">'+l+'</div><div class="value">'+v+'</div><div class="sub">'+s+'</div></div>').join('');
+}
+function refresh(){kpis();ocT.render();recT.render();ocF.refresh();recF.refresh();}
+function addDays(d,n){const x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return x.toISOString().slice(0,10);}
+AX.boot('hilo.html',()=>{
+  document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>tab(b.dataset.t)));
+  ocF=AX.form({mount:'ocForm',table:'oc_hilo',title:'Nueva orden de compra de hilo',label:r=>r.pedido+' · partida '+r.partida,
+    fields:[{k:'fecha',l:'Fecha',t:'date'},{k:'pedido',l:'Pedido (OC)',req:1,ph:'Ej. P01765'},{k:'proveedor',l:'Proveedor',req:1,list:()=>AX.catValues('Proveedor hilo')},{k:'partida',l:'Partida',t:'number',hint:'1, 2, 3… si la OC trae varios hilos'},
+      {k:'descripcion',l:'Descripción del hilo',req:1,span:2,list:()=>AX.uniq(AX.db.oc_hilo.map(o=>o.descripcion))},{k:'kg',l:'Cantidad ordenada (kg)',t:'number',req:1},{k:'costo',l:'Costo unitario (MXN/kg)',t:'number'},
+      {k:'notas',l:'Notas',span:4}],
+    defaults:()=>({fecha:today(),partida:1}),
+    before:(r,ed)=>{r.pedido=r.pedido.toUpperCase();if(!ed&&AX.db.oc_hilo.some(o=>o.pedido===r.pedido&&String(o.partida)===String(r.partida)))throw Error('Ya existe la partida '+r.partida+' del pedido '+r.pedido+'.');return r;},
+    after:refresh});
+  ocT=AX.table({mount:'ocTable',title:'Órdenes de hilo',sub:'Saldo = recibido − ordenado. Negativo: falta por recibir; positivo: excedente.',csv:'ordenes_hilo',totals:['kg','recibido','saldo','costo_total'],
+    rows:()=>AX.ocHilo(),
+    cols:[{k:'pedido',l:'Pedido'},{k:'fecha',l:'Fecha',fmt:'date'},{k:'proveedor',l:'Proveedor'},{k:'partida',l:'Part.'},{k:'descripcion',l:'Descripción'},{k:'kg',l:'Ordenado kg',num:1,fmt:'kg'},{k:'recibido',l:'Recibido kg',num:1,fmt:'kg'},{k:'saldo',l:'Saldo kg',num:1,fmt:'kg',html:(r)=>'<b style="color:'+(r.saldo<0?'#b45309':r.saldo>0?'#b42318':'#08776b')+'">'+nf.format(r.saldo)+'</b>'},
+      {k:'avance',l:'Avance',num:1,fmt:'pct'},{k:'recepciones',l:'Remisiones',num:1},{k:'costo',l:'Costo unit.',num:1,fmt:'money'},{k:'costo_total',l:'Costo total',num:1,fmt:'money'},{k:'estado',l:'Estado',html:r=>statusTag(r.estado)}],
+    actions:r=>'<button class="primary small" data-a="rec" type="button">Recibir</button> ',
+    onAction:(a,r)=>{if(a==='rec'){tab('rec');recF.reset();recF.el('pedido').value=r.pedido;recF.el('partida').value=r.partida;recF.el('costo').value=r.costo;recF.el('remision').focus();}},
+    onEdit:r=>ocF.edit(AX.db.oc_hilo.find(x=>x.id===r.id)),
+    onDelete:r=>{if(AX.db.recibo_hilo.some(x=>x.pedido===r.pedido&&String(x.partida)===String(r.partida)))return AX.msg('La orden tiene recepciones; bórralas primero.','error');AX.confirmDelete('oc_hilo',r,'la orden '+r.pedido,refresh);}});
+  recF=AX.form({mount:'recForm',table:'recibo_hilo',title:'Nueva recepción de hilo (remisión del proveedor)',label:r=>'remisión '+r.remision,
+    fields:[{k:'fecha',l:'Fecha de recepción',t:'date',req:1,onChange:(v,el)=>{if(v)el('fecha_pago').value=addDays(v,30);}},{k:'pedido',l:'Pedido (OC)',t:'select',req:1,opts:()=>AX.uniq(AX.db.oc_hilo.map(o=>o.pedido)).sort(),
+        onChange:(v,el)=>{const o=AX.db.oc_hilo.find(x=>x.pedido===v);if(o){el('partida').value=o.partida||1;el('costo').value=o.costo;}}},
+      {k:'partida',l:'Partida',t:'number'},{k:'remision',l:'Remisión',req:1,ph:'No. de remisión del proveedor'},
+      {k:'kg',l:'Cantidad recibida (kg)',t:'number',req:1},{k:'costo',l:'Costo unitario',t:'number'},{k:'fecha_pago',l:'Fecha de pago',t:'date',hint:'Se propone a 30 días'},{k:'notas',l:'Notas'}],
+    defaults:()=>({fecha:today(),fecha_pago:addDays(today(),30),partida:1}),
+    before:(r,ed)=>{if(!ed&&AX.db.recibo_hilo.some(x=>x.remision===r.remision&&x.pedido===r.pedido))throw Error('La remisión '+r.remision+' ya está capturada para '+r.pedido+'.');return r;},
+    after:refresh});
+  recT=AX.table({mount:'recTable',title:'Bitácora de recepciones',sub:'Cada remisión de hilo recibida en Aliltex.',csv:'recepciones_hilo',totals:['kg','total'],sort:'fecha',dir:-1,
+    rows:()=>AX.db.recibo_hilo.map(r=>{const o=AX.db.oc_hilo.find(x=>x.pedido===r.pedido&&String(x.partida)===String(r.partida))||{};return Object.assign({},r,{proveedor:o.proveedor||'',descripcion:o.descripcion||'',total:num(r.kg)*num(r.costo)});}),
+    cols:[{k:'fecha',l:'Fecha',fmt:'date'},{k:'pedido',l:'Pedido'},{k:'proveedor',l:'Proveedor'},{k:'partida',l:'Part.'},{k:'descripcion',l:'Descripción'},{k:'remision',l:'Remisión'},{k:'kg',l:'Kg recibidos',num:1,fmt:'kg'},{k:'costo',l:'Costo unit.',num:1,fmt:'money'},{k:'total',l:'Costo total',num:1,fmt:'money'},{k:'fecha_pago',l:'Fecha de pago',fmt:'date'},{k:'notas',l:'Notas'}],
+    onEdit:r=>recF.edit(AX.db.recibo_hilo.find(x=>x.id===r.id)),
+    onDelete:r=>AX.confirmDelete('recibo_hilo',r,'la remisión '+r.remision,refresh)});
+  kpis();
+});
+
+</script></body></html>

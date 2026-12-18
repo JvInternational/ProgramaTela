@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
+<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
+<title>Base de datos | JV International</title>
+<link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
+<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head><body><div class="app"><aside></aside><main>
+<header><div><h1>Base de datos</h1><p>Consulta, filtra y exporta cualquier hoja del sistema. Es la misma información que queda respaldada en Google Drive.</p></div><div class="status" id="status">Conectando…</div></header>
+<div class="msg" id="msg"></div>
+<section class="panel filters">
+  <h2>Hoja a consultar</h2>
+  <div class="grid">
+    <div><label for="tbl">HOJA</label><select id="tbl"></select></div>
+    <div><label for="desde">FECHA DESDE</label><input id="desde" type="date"/></div>
+    <div><label for="hasta">FECHA HASTA</label><input id="hasta" type="date"/></div>
+    <div style="display:flex;align-items:end;gap:8px"><button class="export" id="xlsAll" type="button">Exportar todo a Excel</button></div>
+  </div>
+</section>
+<section class="kpis k4" id="kpis"></section>
+<section class="panel" id="dTable"></section></main></div>
+<script>
+'use strict';
+const {$, num, nf} = AX;
+let T;
+const DATE_COL={oc_hilo:'fecha',recibo_hilo:'fecha',programa:'fecha',rem_tejido:'fecha',rem_acabado:'fecha_recibo',embarque:'fecha_acabado',historial:'fecha'};
+function rows(){const t=$('tbl').value,dc=DATE_COL[t],d=$('desde').value,h=$('hasta').value;return AX.db[t].filter(r=>!dc||((!d||(r[dc]||'')>=d)&&(!h||(r[dc]||'').slice(0,10)<=h)));}
+function build(){
+  const t=$('tbl').value;
+  const cols=AX.TABLES[t].map(k=>({k,l:k.replace(/_/g,' '),num:typeof (AX.db[t][0]||{})[k]==='number',fmt:/^fecha/.test(k)?'date':typeof (AX.db[t][0]||{})[k]==='number'?'kg':''}));
+  T=AX.table({mount:'dTable',title:AX.TABLE_NAMES[t],sub:'Hoja "'+t+'" en Google Sheets.',csv:t,cols,rows,totals:cols.filter(c=>c.num&&/kg|rollos/.test(c.k)).map(c=>c.k),pageSize:100});
+  kpis();
+}
+function kpis(){const rs=rows(),t=$('tbl').value;const kgs=rs.reduce((s,r)=>s+num(r.kg)+num(r.kg_jr)+num(r.kg_cr),0);
+  $('kpis').innerHTML=[['Registros',rs.length,'filtrados de '+AX.db[t].length],['Kilos',nf.format(kgs),'suma de columnas de kg'],['Hojas',Object.keys(AX.TABLES).length,'en la base de datos'],['Total de registros',Object.keys(AX.TABLES).reduce((s,k)=>s+AX.db[k].length,0),'en todas las hojas']]
+   .map(([l,v,s])=>'<div class="kpi"><div class="label">'+l+'</div><div class="value">'+v+'</div><div class="sub">'+s+'</div></div>').join('');}
+AX.boot('database.html',()=>{
+  $('tbl').innerHTML=AX.options(Object.keys(AX.TABLES).map(k=>[k,AX.TABLE_NAMES[k]]));
+  $('tbl').addEventListener('change',build);
+  ['desde','hasta'].forEach(id=>$(id).addEventListener('change',()=>{T.render();kpis();}));
+  $('xlsAll').addEventListener('click',()=>{
+    if(!window.XLSX)return AX.msg('No se pudo cargar el exportador de Excel (revisa internet). Usa Exportar CSV por hoja.','error');
+    const wb=XLSX.utils.book_new();Object.keys(AX.TABLES).forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(AX.db[t],{header:AX.TABLES[t]}),t));
+    XLSX.writeFile(wb,'Aliltex_BaseDatos_'+AX.today()+'.xlsx');});
+  build();
+});
+
+</script></body></html>

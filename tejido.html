@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
+<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
+<title>Remisiones de tejido | JV International</title>
+<link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
+<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
+</head><body><div class="app"><aside></aside><main>
+<header><div><h1>Remisiones de tejido</h1><p>Tela cruda entregada por Aliltex. Cada partida (lote) se registra con sus kilos y rollos de jersey y cardigan, y es la base para el acabado.</p></div><div class="status" id="status">Conectando…</div></header>
+<div class="msg" id="msg"></div>
+<section class="kpis" id="kpis"></section>
+<section id="tForm"></section>
+<section class="panel" id="tTable"></section>
+<section class="charts">
+  <article class="panel chart-card"><div class="card-head"><h3>Kilos tejidos por color</h3><span>Jersey + Cardigan</span></div><div class="chart" id="cColor"></div></article>
+  <article class="panel chart-card"><div class="card-head"><h3>Kilos tejidos por pedido</h3><span>kg</span></div><div class="chart" id="cPedido"></div></article>
+</section></main></div>
+<script>
+'use strict';
+const {$, num, nf, money, today, statusTag} = AX;
+let F, T;
+function rows(){return AX.db.rem_tejido.map(r=>Object.assign({},r,{kg_total:AX.kgTej(r),rollos:AX.rollosTej(r),importe:AX.importeTej(r)}));}
+function group(rs,key){const m={};rs.forEach(r=>{const k=r[key]||'—';m[k]=(m[k]||0)+r.kg_total;});return Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,14).map(([label,value])=>({label,value,txt:nf.format(value)+' kg'}));}
+function kpis(){
+  const rs=rows();const s=k=>rs.reduce((t,r)=>t+num(r[k]),0);
+  $('kpis').innerHTML=[['Remisiones',AX.uniq(rs.map(r=>r.remision)).length,rs.length+' partidas'],['Kg jersey',nf.format(s('kg_jr')),nf.format(s('rollos_jr'))+' rollos'],['Kg cardigan',nf.format(s('kg_cr')),nf.format(s('rollos_cr'))+' rollos'],['Kg totales',nf.format(s('kg_total')),nf.format(s('rollos'))+' rollos'],['Importe tejido',money.format(s('importe')),'MXN'],['Pendientes',rs.filter(r=>/pend/i.test(r.estatus)).length,'remisiones con estatus pendiente']]
+   .map(([l,v,sub])=>'<div class="kpi"><div class="label">'+l+'</div><div class="value">'+v+'</div><div class="sub">'+sub+'</div></div>').join('');
+  AX.hbars($('cColor'),group(rs,'color'));AX.hbars($('cPedido'),group(rs,'pedido'));
+}
+function live(){const g=k=>num(F.el(k).value);const t=g('kg_jr')+g('kg_cr');$('liveSum').innerHTML='<div><div class="sl">Kg totales</div><div class="sv">'+nf.format(t)+'</div></div><div><div class="sl">Rollos</div><div class="sv">'+nf.format(g('rollos_jr')+g('rollos_cr'))+'</div></div><div><div class="sl">Importe</div><div class="sv">'+money.format(g('kg_jr')*g('tarifa_jr')+g('kg_cr')*g('tarifa_cr'))+'</div></div><div><div class="sl">Kg promedio por rollo</div><div class="sv">'+nf.format(t/Math.max(1,g('rollos_jr')+g('rollos_cr')))+'</div></div>';}
+function refresh(){kpis();T.render();F.refresh();}
+AX.boot('tejido.html',()=>{
+  const tarifa=n=>num(AX.catExtra('Tarifa tejido',n));
+  F=AX.form({mount:'tForm',table:'rem_tejido',title:'Nueva remisión de tejido',label:r=>'remisión '+r.remision+' · partida '+r.partida,extra:'<div class="summary" id="liveSum"></div>',
+    fields:[{k:'fecha',l:'Fecha',t:'date'},{k:'remision',l:'Remisión',req:1},{k:'salida',l:'Salida',hint:'Folio de salida de Aliltex'},{k:'pedido',l:'Pedido (acabado)',req:1,list:()=>AX.uniq(AX.db.programa.map(p=>p.pedido_acabado)).sort().reverse(),
+        onChange:(v,el)=>{const p=AX.db.programa.find(x=>x.pedido_acabado===v.toUpperCase());if(p&&!el('tejido').value)el('tejido').value=(p.tejido||'').replace(/^Tejido\s*/i,'').toUpperCase();}},
+      {k:'partida',l:'Partida (lote)',req:1},{k:'color',l:'Color',req:1,list:()=>AX.catValues('Color')},{k:'tejido',l:'Tejido',list:()=>AX.uniq(['JR','RIB'].concat(AX.db.rem_tejido.map(r=>r.tejido)))},{k:'comp',l:'Composición',list:['100','50/50','95/5']},
+      {k:'kg_jr',l:'Kg jersey',t:'number'},{k:'rollos_jr',l:'Rollos jersey',t:'number'},{k:'tarifa_jr',l:'Tarifa jersey ($/kg)',t:'number'},{k:'estatus',l:'Estatus',t:'select',blank:false,opts:()=>AX.catValues('Estatus tejido')},
+      {k:'kg_cr',l:'Kg cardigan',t:'number'},{k:'rollos_cr',l:'Rollos cardigan',t:'number'},{k:'tarifa_cr',l:'Tarifa cardigan ($/kg)',t:'number'}],
+    defaults:()=>({fecha:today(),tarifa_jr:tarifa('Jersey (JR)')||8.5,tarifa_cr:tarifa('Cardigan (CR)')||9.5,comp:'100',estatus:'Pendiente'}),
+    before:(r,ed)=>{r.pedido=r.pedido.toUpperCase();if(!(num(r.kg_jr)+num(r.kg_cr)))throw Error('Captura kilos de jersey o cardigan.');
+      if(!ed&&AX.db.rem_tejido.some(x=>x.partida===r.partida))throw Error('La partida '+r.partida+' ya tiene remisión de tejido.');return r;},
+    onReset:()=>setTimeout(live),onEdit:()=>setTimeout(live),after:refresh});
+  ['kg_jr','rollos_jr','tarifa_jr','kg_cr','rollos_cr','tarifa_cr'].forEach(k=>F.el(k).addEventListener('input',live));live();
+  T=AX.table({mount:'tTable',title:'Remisiones de tejido',sub:'Kilos y rollos por partida. Importe = kg × tarifa.',csv:'remisiones_tejido',totals:['kg_jr','rollos_jr','kg_cr','rollos_cr','kg_total','rollos','importe'],
+    rows,
+    cols:[{k:'remision',l:'Remisión'},{k:'fecha',l:'Fecha',fmt:'date'},{k:'salida',l:'Salida'},{k:'pedido',l:'Pedido'},{k:'partida',l:'Partida'},{k:'color',l:'Color'},{k:'tejido',l:'Tejido'},{k:'comp',l:'Comp.'},{k:'kg_jr',l:'Kg JR',num:1,fmt:'kg'},{k:'rollos_jr',l:'Rollos JR',num:1,fmt:'int'},{k:'kg_cr',l:'Kg CR',num:1,fmt:'kg'},{k:'rollos_cr',l:'Rollos CR',num:1,fmt:'int'},{k:'kg_total',l:'Total kg',num:1,fmt:'kg'},{k:'rollos',l:'Total rollos',num:1,fmt:'int'},{k:'importe',l:'Importe',num:1,fmt:'money'},{k:'estatus',l:'Estatus',html:r=>statusTag(r.estatus)}],
+    onEdit:r=>F.edit(AX.db.rem_tejido.find(x=>x.id===r.id)),
+    onDelete:r=>AX.confirmDelete('rem_tejido',r,'la partida '+r.partida,refresh)});
+  kpis();
+});
+
+</script></body></html>
