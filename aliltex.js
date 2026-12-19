@@ -12,10 +12,10 @@
   const TABLES = {
     oc_hilo:     ['id', 'fecha', 'pedido', 'proveedor', 'partida', 'descripcion', 'kg', 'costo', 'notas'],
     recibo_hilo: ['id', 'fecha', 'pedido', 'partida', 'remision', 'kg', 'costo', 'fecha_pago', 'notas'],
-    programa:    ['id', 'fecha', 'pedido_hilo', 'pedido_tejido', 'pedido_acabado', 'tela', 'tejido', 'color', 'kg', 'notas'],
-    rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus'],
-    rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo'],
-    embarque:    ['id', 'po', 'partida', 'color', 'kg', 'nombre', 'composicion', 'peso', 'ancho', 'fecha_tejido', 'fecha_acabado', 'fecha_embarque', 'estatus'],
+    programa:    ['id', 'fecha', 'pedido_hilo', 'pedido_tejido', 'pedido_acabado', 'tela', 'tejido', 'color', 'kg', 'notas', 'proveedor'],
+    rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus', 'tela'],
+    rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo', 'tela'],
+    embarque:    ['id', 'po', 'partida', 'color', 'kg', 'nombre', 'composicion', 'peso', 'ancho', 'fecha_tejido', 'fecha_acabado', 'fecha_embarque', 'estatus', 'tela'],
     catalogos:   ['id', 'tipo', 'valor', 'extra', 'activo'],
     historial:   ['id', 'fecha', 'usuario', 'accion', 'tabla', 'registro', 'detalle']
   };
@@ -36,7 +36,14 @@
   const fdate = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
   const kg = v => nf.format(num(v)) + ' kg';
   const pct = v => isFinite(v) ? nf.format(v * 100) + '%' : '—';
-  const colorKey = c => String(c || '').trim().toLowerCase().split(/[\s\d]+/).filter(Boolean)[0] || '';
+  const COLOR_ES = { negro: 'black', blanco: 'white', gris: 'gray', rosa: 'pink', azul: 'blue', morado: 'purple', amarillo: 'yellow', naranja: 'orange', cafe: 'chocolate', 'café': 'chocolate', marino: 'navy', vino: 'burgundy', rojo: 'red', verde: 'green', arena: 'sand' };
+  const colorKey = c => {
+    let s = String(c || '').trim();
+    const byCode = DB && DB.catalogos.find(x => x.tipo === 'Color' && x.valor.toUpperCase() === s.toUpperCase());
+    if (byCode) s = byCode.extra || s;
+    const w = s.toLowerCase().split(/[\s\d\-]+/).filter(Boolean)[0] || '';
+    return COLOR_ES[w] || w;
+  };
   const uniq = a => [...new Set(a.filter(v => v !== '' && v != null))];
 
   /* ---------- Configuración ---------- */
@@ -159,6 +166,49 @@
   const cat = tipo => (DB ? DB.catalogos : []).filter(c => c.tipo === tipo && c.activo !== 'NO');
   const catValues = tipo => cat(tipo).map(c => c.valor);
   const catExtra = (tipo, valor) => { const c = cat(tipo).find(x => x.valor === valor); return c ? c.extra : ''; };
+  /** [id, nombre] de un catálogo de configuración (para listas). */
+  const catPairs = tipo => cat(tipo).map(c => [c.valor, c.extra ? c.valor + ' · ' + c.extra : c.valor]);
+  /** Telas configuradas: código → nombre. */
+  const telaName = code => { const c = DB && DB.catalogos.find(x => x.tipo === 'Tela' && x.valor === code); return c ? c.extra : ''; };
+  const telaLabel = code => { const n = telaName(code); return n ? code + ' · ' + n : String(code || ''); };
+  /** Colores configurados como [nombre, código · nombre] (se guarda el nombre). */
+  const colorOptions = () => cat('Color').map(c => [c.extra || c.valor, c.valor + ' · ' + (c.extra || '')]);
+  /** Descompone un código de tela (p. ej. JR-01241OE) en sus partes de configuración. */
+  function parseTela(code) {
+    const m = String(code || '').toUpperCase().match(/^([A-Z]{2})-(\d{2})(\d{3})([A-Z]{2})$/);
+    if (!m) return null;
+    const n = (t, v) => catExtra(t, v) || '';
+    return { tejido: m[1], composicion: m[2], calibre: m[3], calidad: m[4], tejidoN: n('Tejido', m[1]), composicionN: n('Composición', m[2]), calibreN: n('Calibre', m[3]), calidadN: n('Calidad algodón', m[4]) };
+  }
+  const CALIDAD_EN = { CB: 'COMBED', CR: 'CARDED', OE: 'OPEN END' };
+  /** Arma código y nombre de una tela a partir de sus partes. */
+  function buildTela(tej, comp, cal, qual) {
+    const code = tej + '-' + comp + cal + qual;
+    const compTxt = catExtra('Composición', comp);
+    const parts = compTxt.split('/').map(x => x.trim()).map(x => x.match(/(\d+)\s*%\s*(.+)/)).filter(Boolean);
+    const compName = parts.length === 1 ? parts[0][1] + '% ' + parts[0][2].toUpperCase() : parts.map(p => p[1]).join('/') + '% ' + parts.map(p => p[2].toUpperCase()).join('/');
+    const tejName = catExtra('Tejido', tej).replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+1X1$/i, '').trim().toUpperCase();
+    const name = [tejName, compName, catExtra('Calibre', cal), CALIDAD_EN[qual] || catExtra('Calidad algodón', qual).toUpperCase()].filter(Boolean).join(' ');
+    return { code, name };
+  }
+
+  /* ---------- Configuración base de telas y colores ---------- */
+  const OLD_TYPES = ['Tipo de tejido', 'Proveedor tejido', 'Proveedor acabado'];
+  async function ensureTelaConfig() {
+    const cfgT = window.ALILTEX_TELA_CONFIG;
+    if (!cfgT || !DB) return 0;
+    const isCode = v => /^[A-Z]{2}-\d{5}[A-Z]{2}$/.test(v);
+    if (DB.catalogos.some(c => c.tipo === 'Tela' && isCode(c.valor))) return 0;
+    const rows = [];
+    // Catálogos anteriores: se desactivan (no se borran) y la composición de embarque cambia de nombre
+    DB.catalogos.forEach(c => {
+      if (OLD_TYPES.includes(c.tipo) || ((c.tipo === 'Color' || c.tipo === 'Tela') && c.activo !== 'NO')) rows.push(Object.assign({}, c, { activo: 'NO' }));
+      else if (c.tipo === 'Composición') rows.push(Object.assign({}, c, { tipo: 'Composición embarque' }));
+    });
+    Object.keys(cfgT).forEach(tipo => cfgT[tipo].forEach(([valor, extra]) => rows.push({ tipo, valor, extra, activo: 'SI' })));
+    await save('catalogos', rows);
+    return rows.length;
+  }
 
   /* ---------- Cálculos de la cadena ---------- */
   const kgTej = r => num(r.kg_jr) + num(r.kg_cr);
@@ -229,9 +279,10 @@
   /** Resumen de la cadena completa (opcionalmente filtrada). */
   function cadena(f) {
     f = f || {};
-    const pos = acabadoPOsOf(f.pedido);
+    let pos = acabadoPOsOf(f.pedido);
+    if (f.tela) { const t = new Set(DB.programa.filter(p => p.tela === f.tela).map(p => p.pedido_acabado)); pos = pos ? new Set([...pos].filter(x => t.has(x))) : t; }
     const inPO = p => !pos || pos.has(p);
-    const hiloPOs = f.pedido ? new Set(DB.programa.filter(p => pos.has(p.pedido_acabado) || p.pedido_hilo === f.pedido).map(p => p.pedido_hilo).concat([f.pedido])) : null;
+    const hiloPOs = pos ? new Set(DB.programa.filter(p => pos.has(p.pedido_acabado) || (f.pedido && p.pedido_hilo === f.pedido)).map(p => p.pedido_hilo).concat(f.pedido ? [f.pedido] : [])) : null;
     const ck = f.color ? colorKey(f.color) : '';
     const okC = c => !ck || colorKey(c) === ck;
     const okD = d => (!f.desde || (d && d >= f.desde)) && (!f.hasta || (d && d <= f.hasta));
@@ -298,6 +349,7 @@
     setStatus('', 'Conectando…');
     try {
       await load();
+      try { const n = await ensureTelaConfig(); if (n) console.info('Configuración de telas cargada:', n); } catch (e) { console.warn('No se cargó la configuración de telas', e); }
       if (DB.__stale) setStatus('bad', 'Sin conexión · mostrando copia guardada');
       else setStatus('ok', isRemote() ? 'Conectado a Google Drive' : 'Modo local · ' + (localStorage.getItem(LOCAL_KEY) ? 'datos en este navegador' : 'datos de ejemplo'));
       render();
@@ -476,7 +528,7 @@
     TABLES, TABLE_NAMES, EMB_STATUS, $, nf, nf0, money, num, esc, today, fdate, kg, pct, colorKey, uniq,
     cfg, setCfg, isRemote, pin, clearPin, api, load, save, remove, restore, resetLocal,
     get db() { return DB; },
-    cat, catValues, catExtra,
+    cat, catValues, catExtra, catPairs, telaName, telaLabel, colorOptions, parseTela, buildTela, ensureTelaConfig,
     kgTej, rollosTej, importeTej, kgAca, importeAca, acaRecibido, danado, embEnviado,
     ocHilo, programaAvance, partidas, cadena, acabadoPOsOf,
     shell, setStatus, msg, boot, options, table, form, statusTag, toCsv, download, confirmDelete, vbars, hbars

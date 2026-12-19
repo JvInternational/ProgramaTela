@@ -3,7 +3,7 @@
 <meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
 <title>Remisiones de tejido | JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
-<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
+<script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
 </head><body><div class="app"><aside></aside><main>
 <header><div><h1>Remisiones de tejido</h1><p>Tela cruda entregada por Aliltex. Cada partida (lote) se registra con sus kilos y rollos de jersey y cardigan, y es la base para el acabado.</p></div><div class="status" id="status">Conectando…</div></header>
 <div class="msg" id="msg"></div>
@@ -32,8 +32,9 @@ AX.boot('tejido.html',()=>{
   const tarifa=n=>num(AX.catExtra('Tarifa tejido',n));
   F=AX.form({mount:'tForm',table:'rem_tejido',title:'Nueva remisión de tejido',label:r=>'remisión '+r.remision+' · partida '+r.partida,extra:'<div class="summary" id="liveSum"></div>',
     fields:[{k:'fecha',l:'Fecha',t:'date'},{k:'remision',l:'Remisión',req:1},{k:'salida',l:'Salida',hint:'Folio de salida de Aliltex'},{k:'pedido',l:'Pedido (acabado)',req:1,list:()=>AX.uniq(AX.db.programa.map(p=>p.pedido_acabado)).sort().reverse(),
-        onChange:(v,el)=>{const p=AX.db.programa.find(x=>x.pedido_acabado===v.toUpperCase());if(p&&!el('tejido').value)el('tejido').value=(p.tejido||'').replace(/^Tejido\s*/i,'').toUpperCase();}},
-      {k:'partida',l:'Partida (lote)',req:1},{k:'color',l:'Color',req:1,list:()=>AX.catValues('Color')},{k:'tejido',l:'Tejido',list:()=>AX.uniq(['JR','RIB'].concat(AX.db.rem_tejido.map(r=>r.tejido)))},{k:'comp',l:'Composición',list:['100','50/50','95/5']},
+        onChange:(v,el)=>{const p=AX.db.programa.find(x=>x.pedido_acabado===v.toUpperCase());if(!p)return;if(!el('tela').value&&p.tela){el('tela').value=p.tela;}const t=AX.parseTela(p.tela);if(!el('tejido').value)el('tejido').value=t?t.tejido:(p.tejido||'').replace(/^Tejido\s*/i,'').toUpperCase();}},
+      {k:'tela',l:'Tela',t:'select',blank:'Sin tela',opts:()=>AX.catPairs('Tela'),onChange:(v,el)=>{const t=AX.parseTela(v);if(t){el('tejido').value=t.tejido;el('comp').value=t.composicionN;}}},
+      {k:'partida',l:'Partida (lote)',req:1},{k:'color',l:'Color',req:1,list:()=>AX.colorOptions()},{k:'tejido',l:'Tejido',list:()=>AX.uniq(['JR','RIB'].concat(AX.db.rem_tejido.map(r=>r.tejido)))},{k:'comp',l:'Composición',list:()=>AX.uniq(['100','50/50','95/5'].concat(AX.cat('Composición').map(c=>c.extra)))},
       {k:'kg_jr',l:'Kg jersey',t:'number'},{k:'rollos_jr',l:'Rollos jersey',t:'number'},{k:'tarifa_jr',l:'Tarifa jersey ($/kg)',t:'number'},{k:'estatus',l:'Estatus',t:'select',blank:false,opts:()=>AX.catValues('Estatus tejido')},
       {k:'kg_cr',l:'Kg cardigan',t:'number'},{k:'rollos_cr',l:'Rollos cardigan',t:'number'},{k:'tarifa_cr',l:'Tarifa cardigan ($/kg)',t:'number'}],
     defaults:()=>({fecha:today(),tarifa_jr:tarifa('Jersey (JR)')||8.5,tarifa_cr:tarifa('Cardigan (CR)')||9.5,comp:'100',estatus:'Pendiente'}),
@@ -43,7 +44,7 @@ AX.boot('tejido.html',()=>{
   ['kg_jr','rollos_jr','tarifa_jr','kg_cr','rollos_cr','tarifa_cr'].forEach(k=>F.el(k).addEventListener('input',live));live();
   T=AX.table({mount:'tTable',title:'Remisiones de tejido',sub:'Kilos y rollos por partida. Importe = kg × tarifa.',csv:'remisiones_tejido',totals:['kg_jr','rollos_jr','kg_cr','rollos_cr','kg_total','rollos','importe'],
     rows,
-    cols:[{k:'remision',l:'Remisión'},{k:'fecha',l:'Fecha',fmt:'date'},{k:'salida',l:'Salida'},{k:'pedido',l:'Pedido'},{k:'partida',l:'Partida'},{k:'color',l:'Color'},{k:'tejido',l:'Tejido'},{k:'comp',l:'Comp.'},{k:'kg_jr',l:'Kg JR',num:1,fmt:'kg'},{k:'rollos_jr',l:'Rollos JR',num:1,fmt:'int'},{k:'kg_cr',l:'Kg CR',num:1,fmt:'kg'},{k:'rollos_cr',l:'Rollos CR',num:1,fmt:'int'},{k:'kg_total',l:'Total kg',num:1,fmt:'kg'},{k:'rollos',l:'Total rollos',num:1,fmt:'int'},{k:'importe',l:'Importe',num:1,fmt:'money'},{k:'estatus',l:'Estatus',html:r=>statusTag(r.estatus)}],
+    cols:[{k:'remision',l:'Remisión'},{k:'fecha',l:'Fecha',fmt:'date'},{k:'salida',l:'Salida'},{k:'pedido',l:'Pedido'},{k:'partida',l:'Partida'},{k:'tela',l:'Tela',html:r=>'<span title="'+AX.esc(AX.telaName(r.tela))+'">'+AX.esc(r.tela)+'</span>'},{k:'color',l:'Color'},{k:'tejido',l:'Tejido'},{k:'comp',l:'Comp.'},{k:'kg_jr',l:'Kg JR',num:1,fmt:'kg'},{k:'rollos_jr',l:'Rollos JR',num:1,fmt:'int'},{k:'kg_cr',l:'Kg CR',num:1,fmt:'kg'},{k:'rollos_cr',l:'Rollos CR',num:1,fmt:'int'},{k:'kg_total',l:'Total kg',num:1,fmt:'kg'},{k:'rollos',l:'Total rollos',num:1,fmt:'int'},{k:'importe',l:'Importe',num:1,fmt:'money'},{k:'estatus',l:'Estatus',html:r=>statusTag(r.estatus)}],
     onEdit:r=>F.edit(AX.db.rem_tejido.find(x=>x.id===r.id)),
     onDelete:r=>AX.confirmDelete('rem_tejido',r,'la partida '+r.partida,refresh)});
   kpis();

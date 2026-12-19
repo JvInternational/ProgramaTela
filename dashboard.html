@@ -3,7 +3,7 @@
 <meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
 <title>Dashboard | JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
-<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
+<script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
 </head><body><div class="app"><aside></aside><main>
 <header><div><h1>Dashboard Pedidos de Tela</h1><p>Indicadores de toda la cadena: hilo, tejido, acabado y embarque con Aliltex.</p></div><div class="status" id="status">Conectando…</div></header>
 <div class="msg" id="msg"></div>
@@ -11,6 +11,7 @@
   <h2>Filtros</h2>
   <div class="grid">
     <div><label for="fPedido">PEDIDO (HILO, TEJIDO O ACABADO)</label><select id="fPedido"></select></div>
+    <div><label for="fTela">TELA</label><select id="fTela"></select></div>
     <div><label for="fColor">COLOR</label><select id="fColor"></select></div>
     <div><label for="fDesde">FECHA DESDE</label><input id="fDesde" type="date"/></div>
     <div><label for="fHasta">FECHA HASTA</label><input id="fHasta" type="date"/></div>
@@ -32,13 +33,14 @@
 'use strict';
 const {$, num, nf, nf0, money, pct, esc} = AX;
 let PT;
-const F=()=>({pedido:$('fPedido').value,color:$('fColor').value,desde:$('fDesde').value,hasta:$('fHasta').value});
+const F=()=>({pedido:$('fPedido').value,tela:$('fTela').value,color:$('fColor').value,desde:$('fDesde').value,hasta:$('fHasta').value});
 function fillFilters(){
   const d=AX.db;
   const peds=AX.uniq(d.oc_hilo.map(o=>o.pedido).concat(d.programa.map(p=>p.pedido_tejido),d.programa.map(p=>p.pedido_acabado),d.embarque.map(e=>e.po))).sort().reverse();
   $('fPedido').innerHTML=AX.options(peds,'','Todos');
   const cols=AX.uniq(d.programa.map(p=>p.color).concat(d.rem_acabado.map(r=>r.color)).map(c=>c.split(/\s+\d/)[0].trim())).sort();
   $('fColor').innerHTML=AX.options(cols,'','Todos');
+  $('fTela').innerHTML=AX.options(AX.uniq(d.programa.map(p=>p.tela)).sort().map(t=>[t,AX.telaLabel(t)]),'','Todas');
 }
 function render(){
   const s=AX.cadena(F());
@@ -56,7 +58,7 @@ function render(){
     {label:'Tejido',value:s.kgTejido},{label:'Enviado a acabado',value:s.kgAcabadoEnv,cls:'b2'},{label:'Acabado recibido',value:s.kgAcabado},{label:'Dañado',value:s.kgDanado,cls:'b3'},{label:'Embarcado',value:s.kgEmbarcado}
   ].map(d=>Object.assign(d,{txt:nf0.format(d.value)})),'kg');
   // avance por pedido
-  const pos=AX.acabadoPOsOf(F().pedido),ck=F().color?AX.colorKey(F().color):'';
+  let pos=AX.acabadoPOsOf(F().pedido);if(F().tela){const t=new Set(AX.db.programa.filter(p=>p.tela===F().tela).map(p=>p.pedido_acabado));pos=pos?new Set([...pos].filter(x=>t.has(x))):t;}const ck=F().color?AX.colorKey(F().color):'';
   const av={};AX.programaAvance().filter(r=>(!pos||pos.has(r.pedido_acabado))&&(!ck||AX.colorKey(r.color)===ck)).forEach(r=>{const o=av[r.pedido_acabado]=av[r.pedido_acabado]||{kg:0,hecho:0};o.kg+=num(r.kg);o.hecho+=Math.max(r.kgAcabado,r.kgEmb);});
   AX.hbars($('cAvance'),Object.entries(av).sort((a,b)=>b[0].localeCompare(a[0])).map(([p,o])=>({label:p,value:o.hecho,max:o.kg,txt:pct(o.kg?o.hecho/o.kg:0),title:p+': '+nf.format(o.hecho)+' de '+nf.format(o.kg)+' kg',cls:o.hecho/o.kg<0.5?'warn':''})));
   AX.hbars($('cHilo'),s.oc.map(o=>({label:o.pedido+' · '+o.descripcion,value:o.recibido,max:Math.max(num(o.kg),o.recibido),txt:pct(o.avance),title:o.estado+': '+nf.format(o.recibido)+' / '+nf.format(o.kg)+' kg',cls:o.saldo<0?'warn':''})));
@@ -72,11 +74,11 @@ function render(){
 AX.boot('dashboard.html',()=>{
   fillFilters();
   PT=AX.table({mount:'pendWrap',title:'Pendientes por pedido y color',sub:'Colores del programa que aún no se terminan.',csv:'pendientes',totals:['kg','kgTejido','kgAcabado','kgEmb','pendiente'],sort:'pendiente',dir:-1,
-    rows:()=>{const f=F(),pos=AX.acabadoPOsOf(f.pedido),ck=f.color?AX.colorKey(f.color):'';return AX.programaAvance().filter(r=>r.pendiente>0&&(!pos||pos.has(r.pedido_acabado))&&(!ck||AX.colorKey(r.color)===ck));},
-    cols:[{k:'pedido_hilo',l:'Ped. hilo'},{k:'pedido_acabado',l:'Ped. acabado'},{k:'tela',l:'Tela'},{k:'color',l:'Color'},{k:'kg',l:'Programado',num:1,fmt:'kg'},{k:'kgTejido',l:'Tejido',num:1,fmt:'kg'},{k:'kgAcabado',l:'Acabado',num:1,fmt:'kg'},{k:'kgEmb',l:'Embarcado',num:1,fmt:'kg'},{k:'pendiente',l:'Pendiente',num:1,fmt:'kg'},{k:'estado',l:'Estado',html:r=>AX.statusTag(r.estado)}]});
+    rows:()=>{const f=F(),ck=f.color?AX.colorKey(f.color):'';let pos=AX.acabadoPOsOf(f.pedido);if(f.tela){const t=new Set(AX.db.programa.filter(p=>p.tela===f.tela).map(p=>p.pedido_acabado));pos=pos?new Set([...pos].filter(x=>t.has(x))):t;}const _ck=f.color?AX.colorKey(f.color):'';return AX.programaAvance().filter(r=>r.pendiente>0&&(!pos||pos.has(r.pedido_acabado))&&(!ck||AX.colorKey(r.color)===ck));},
+    cols:[{k:'pedido_hilo',l:'Ped. hilo'},{k:'pedido_acabado',l:'Ped. acabado'},{k:'tela',l:'Tela',f:r=>AX.telaLabel(r.tela)},{k:'color',l:'Color'},{k:'kg',l:'Programado',num:1,fmt:'kg'},{k:'kgTejido',l:'Tejido',num:1,fmt:'kg'},{k:'kgAcabado',l:'Acabado',num:1,fmt:'kg'},{k:'kgEmb',l:'Embarcado',num:1,fmt:'kg'},{k:'pendiente',l:'Pendiente',num:1,fmt:'kg'},{k:'estado',l:'Estado',html:r=>AX.statusTag(r.estado)}]});
   $('fApply').addEventListener('click',render);
-  $('fClear').addEventListener('click',()=>{['fPedido','fColor','fDesde','fHasta'].forEach(id=>$(id).value='');render();});
-  ['fPedido','fColor'].forEach(id=>$(id).addEventListener('change',render));
+  $('fClear').addEventListener('click',()=>{['fPedido','fTela','fColor','fDesde','fHasta'].forEach(id=>$(id).value='');render();});
+  ['fPedido','fTela','fColor'].forEach(id=>$(id).addEventListener('change',render));
   $('fPrint').addEventListener('click',()=>window.print());
   render();
 });

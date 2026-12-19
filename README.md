@@ -19,6 +19,7 @@ Los datos de `TML - Aliltex.xlsx` y `Salidas Aliltex.xlsx` ya vienen cargados co
 | `aliltex.js` | Núcleo: datos, cálculos de la cadena, formularios y tablas |
 | `aliltex.css` + `jv-pro.css` | Diseño (el mismo `jv-pro.css` de Producción Costura) |
 | `config.js` | Aquí se pega la URL de Apps Script |
+| `config-tela.js` | Configuración base de telas y colores (tejido, composición, calibre, calidad, color, proveedor). Se carga sola al catálogo la primera vez |
 | `seed.js` | Catálogos iniciales para el modo local (sin movimientos ni costos) |
 | `apps-script/Code.gs` | Servidor en Google Apps Script que guarda en la hoja de Drive |
 
@@ -52,6 +53,10 @@ Mientras `API_URL` esté vacía, el programa trabaja en **modo local** (solo en 
 ## Publicar como en ProduccionCostura
 
 Sube todos los archivos de esta carpeta (sin `apps-script/`, opcional) a un repositorio de GitHub, por ejemplo `JvInternational/PedidosTela`, y activa **Settings › Pages** con la rama `main`. La dirección quedará como `https://jvinternational.github.io/PedidosTela/dashboard.html`.
+
+## Configuración de tela
+
+El código de tela se arma como **TEJIDO-COMPOSICIÓN CALIBRE CALIDAD** (ej. `JR-01241OE` = Jersey, 100% Cotton, 24/1, Open end). En **Administración › Configuración de tela** eliges las cuatro partes y el programa arma el código y propone el nombre. Telas, colores y proveedores alimentan las listas de Programa, Tejido, Acabado y Embarques.
 
 ## Reglas de cálculo
 

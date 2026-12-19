@@ -3,7 +3,7 @@
 <meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
 <title>Embarques | JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
-<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
+<script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
 </head><body><div class="app"><aside></aside><main>
 <header><div><h1>Embarques (salidas)</h1><p>Partidas terminadas que salen de Aliltex por orden de compra JV. Captura una o varias partidas a la vez y da seguimiento a su estatus.</p></div><div class="status" id="status">Conectando…</div></header>
 <div class="msg" id="msg"></div>
@@ -36,9 +36,10 @@ AX.boot('embarque.html',()=>{
   F=AX.form({mount:'eForm',table:'embarque',title:'Nueva salida / embarque',label:r=>r.po+' · partida '+r.partida,
     extra:'<div style="margin-top:12px"><label for="multi">VARIAS PARTIDAS A LA VEZ (una por línea; opcional: partida, kg)</label><textarea id="multi" rows="3" placeholder="200531\n200532, 488.5\n200533"></textarea><div class="hint">Si llenas esta lista, se crea una salida por partida con los mismos datos de arriba (el campo Partida se ignora).</div></div>',
     fields:[{k:'po',l:'PO JV',req:1,list:()=>AX.uniq(AX.db.programa.map(p=>p.pedido_acabado).concat(AX.db.embarque.map(r=>r.po))).sort().reverse()},{k:'partida',l:'Partida',list:()=>AX.db.rem_acabado.filter(r=>!AX.db.embarque.some(e=>e.partida===r.partida)).map(r=>[r.partida,r.pedido+' · '+r.color+' · '+nf.format(AX.kgAca(r))+' kg']),
-        onChange:(v,el)=>{const a=AX.db.rem_acabado.find(r=>r.partida===v.trim());if(!a)return;if(!el('po').value)el('po').value=a.pedido;if(!el('color').value)el('color').value=a.color;el('kg').value=AX.kgAca(a);if(a.fecha_envio)el('fecha_acabado').value=a.fecha_envio;const t=AX.db.rem_tejido.find(r=>r.partida===a.partida);if(t&&t.fecha)el('fecha_tejido').value=t.fecha;if(AX.acaRecibido(a))el('estatus').value='Pendiente de envio';}},
-      {k:'color',l:'Color / tono',req:1,list:()=>AX.uniq(AX.db.embarque.map(r=>r.color).concat(AX.catValues('Color')))},{k:'kg',l:'Kg',t:'number',req:1},
-      {k:'nombre',l:'Nombre',list:()=>AX.catValues('Nombre embarque')},{k:'composicion',l:'Composición',list:()=>AX.uniq(AX.catValues('Composición').concat(AX.db.embarque.map(r=>r.composicion)))},{k:'peso',l:'Peso (g/m²)',t:'number'},{k:'ancho',l:'Ancho',list:()=>AX.uniq(AX.db.embarque.map(r=>r.ancho))},
+        onChange:(v,el)=>{const a=AX.db.rem_acabado.find(r=>r.partida===v.trim());if(!a)return;if(!el('po').value)el('po').value=a.pedido;if(!el('color').value)el('color').value=a.color;if(a.tela)el('tela').value=a.tela;el('kg').value=AX.kgAca(a);if(a.fecha_envio)el('fecha_acabado').value=a.fecha_envio;const t=AX.db.rem_tejido.find(r=>r.partida===a.partida);if(t&&t.fecha)el('fecha_tejido').value=t.fecha;if(AX.acaRecibido(a))el('estatus').value='Pendiente de envio';}},
+      {k:'color',l:'Color / tono',req:1,list:()=>AX.colorOptions().concat(AX.uniq(AX.db.embarque.map(r=>r.color)))},{k:'kg',l:'Kg',t:'number',req:1},
+      {k:'tela',l:'Tela',t:'select',blank:'Sin tela',opts:()=>AX.catPairs('Tela')},
+      {k:'nombre',l:'Nombre',list:()=>AX.catValues('Nombre embarque')},{k:'composicion',l:'Composición',list:()=>AX.uniq(AX.catValues('Composición embarque').concat(AX.db.embarque.map(r=>r.composicion)))},{k:'peso',l:'Peso (g/m²)',t:'number'},{k:'ancho',l:'Ancho',list:()=>AX.uniq(AX.db.embarque.map(r=>r.ancho))},
       {k:'fecha_tejido',l:'Fecha salida tejido',t:'date'},{k:'fecha_acabado',l:'Fecha salida acabado',t:'date'},{k:'fecha_embarque',l:'Fecha de embarque',t:'date'},{k:'estatus',l:'Estatus',t:'select',blank:false,opts:AX.EMB_STATUS}],
     defaults:()=>({estatus:'Pendiente por procesar',nombre:'CARDIGAN JV',composicion:'30/1 ALGODÓN PDO',peso:180,ancho:'ABIERTO 170',kg:490}),
     onReset:()=>{$('multi').value='';},
@@ -50,7 +51,7 @@ AX.boot('embarque.html',()=>{
     after:refresh});
   T=AX.table({mount:'eTable',title:'Salidas',sub:'Cambia el estatus conforme avanza cada partida.',csv:'embarques',totals:['kg'],sort:'po',dir:-1,pageSize:250,
     rows,
-    cols:[{k:'po',l:'PO JV'},{k:'color',l:'Color'},{k:'kg',l:'Kg',num:1,fmt:'kg'},{k:'nombre',l:'Nombre'},{k:'composicion',l:'Composición'},{k:'peso',l:'Peso',num:1},{k:'ancho',l:'Ancho'},{k:'partida',l:'Partida'},{k:'fecha_tejido',l:'Salida tejido',fmt:'date'},{k:'fecha_acabado',l:'Salida acabado',fmt:'date'},{k:'fecha_embarque',l:'Embarque',fmt:'date'},{k:'estatus',l:'Estatus',html:r=>statusTag(r.estatus)}],
+    cols:[{k:'po',l:'PO JV'},{k:'tela',l:'Tela',html:r=>'<span title="'+esc(AX.telaName(r.tela))+'">'+esc(r.tela)+'</span>'},{k:'color',l:'Color'},{k:'kg',l:'Kg',num:1,fmt:'kg'},{k:'nombre',l:'Nombre'},{k:'composicion',l:'Composición'},{k:'peso',l:'Peso',num:1},{k:'ancho',l:'Ancho'},{k:'partida',l:'Partida'},{k:'fecha_tejido',l:'Salida tejido',fmt:'date'},{k:'fecha_acabado',l:'Salida acabado',fmt:'date'},{k:'fecha_embarque',l:'Embarque',fmt:'date'},{k:'estatus',l:'Estatus',html:r=>statusTag(r.estatus)}],
     actions:r=>{const i=AX.EMB_STATUS.indexOf(r.estatus);return i>=0&&i<AX.EMB_STATUS.length-1?'<button class="primary small" data-a="next" type="button" title="Pasar a: '+esc(AX.EMB_STATUS[i+1])+'">Avanzar</button> ':'';},
     onAction:async(a,r)=>{if(a!=='next')return;const i=AX.EMB_STATUS.indexOf(r.estatus);const o=Object.assign({},AX.db.embarque.find(x=>x.id===r.id),{estatus:AX.EMB_STATUS[i+1]});
       if(o.estatus==='En proceso de acabado'&&!o.fecha_tejido)o.fecha_tejido=today();if(o.estatus==='Pendiente de envio'&&!o.fecha_acabado)o.fecha_acabado=today();if(o.estatus==='Enviado'&&!o.fecha_embarque)o.fecha_embarque=today();

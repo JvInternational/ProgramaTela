@@ -3,12 +3,33 @@
 <meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
 <title>Administración | JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
-<script src="config.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head><body><div class="app"><aside></aside><main>
 <header><div><h1>Administración</h1><p>Catálogos, conexión con Google Drive, respaldos e historial de cambios.</p></div><div class="status" id="status">Conectando…</div></header>
 <div class="msg" id="msg"></div>
-<div class="tabs" id="tabs"><button class="on" data-t="cat" type="button">Catálogos</button><button data-t="drive" type="button">Conexión Drive</button><button data-t="resp" type="button">Respaldos</button><button data-t="hist" type="button">Historial</button></div>
-<div id="p-cat">
+<div class="tabs" id="tabs"><button class="on" data-t="tela" type="button">Configuración de tela</button><button data-t="cat" type="button">Catálogos</button><button data-t="drive" type="button">Conexión Drive</button><button data-t="resp" type="button">Respaldos</button><button data-t="hist" type="button">Historial</button></div>
+<div id="p-tela">
+  <section class="panel form"><h2>Nueva tela (el código se arma solo)</h2>
+    <div class="msg" id="tmsg"></div>
+    <div class="grid">
+      <div><label for="bTej">TEJIDO</label><select id="bTej"></select></div>
+      <div><label for="bComp">COMPOSICIÓN</label><select id="bComp"></select></div>
+      <div><label for="bCal">CALIBRE</label><select id="bCal"></select></div>
+      <div><label for="bQual">CALIDAD DE ALGODÓN</label><select id="bQual"></select></div>
+      <div><label for="bCode">CÓDIGO</label><input id="bCode" readonly/></div>
+      <div class="span2"><label for="bName">NOMBRE (PUEDES AJUSTARLO)</label><input id="bName"/></div>
+      <div><label for="bAct">ESTATUS</label><select id="bAct"><option value="SI">ACTIVO</option><option value="NO">INACTIVO</option></select></div>
+    </div>
+    <p class="hint" style="margin:10px 0 0">Formato: <b>TEJIDO-COMPOSICIÓN CALIBRE CALIDAD</b>. Ej. JR-01241OE = Jersey · 100% Cotton · 24/1 · Open end.</p>
+    <div class="actions"><button class="primary" id="bSave" type="button">Guardar tela</button></div>
+  </section>
+  <section class="panel" id="telaTable"></section>
+  <section class="charts">
+    <article class="panel" id="colorTable"></article>
+    <article class="panel" id="partsTable"></article>
+  </section>
+</div>
+<div id="p-cat" hidden>
   <section id="cForm"></section>
   <section class="panel" id="cTable"></section>
 </div>
@@ -42,9 +63,10 @@
 <script>
 'use strict';
 const {$, num} = AX;
-const TIPOS=['Proveedor hilo','Proveedor tejido','Proveedor acabado','Tipo de tejido','Tela','Color','Calidad','Tarifa tejido','Tarifa acabado','Estatus tejido','Estatus acabado','Nombre embarque','Composición'];
-let CF, CT, HT;
-function tab(t){document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));['cat','drive','resp','hist'].forEach(x=>$('p-'+x).hidden=x!==t);if(t==='hist')HT.render();}
+const TIPOS=['Tela','Tejido','Composición','Calibre','Calidad algodón','Color','Proveedor','Proveedor hilo','Calidad','Tarifa tejido','Tarifa acabado','Estatus tejido','Estatus acabado','Nombre embarque','Composición embarque'];
+const PARTS=['Tejido','Composición','Calibre','Calidad algodón','Proveedor'];
+let CF, CT, HT, TT, KT, PT;
+function tab(t){document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));['tela','cat','drive','resp','hist'].forEach(x=>$('p-'+x).hidden=x!==t);if(t==='hist')HT.render();}
 function modeBox(){$('modeBox').innerHTML=AX.isRemote()?'<span class="badge-mode on">Conectado a Google Drive</span>':'<span class="badge-mode">Modo local: los datos viven solo en este navegador</span>';}
 async function readBackup(file){
   if(/\.json$/i.test(file.name))return JSON.parse(await file.text());
@@ -55,13 +77,32 @@ async function readBackup(file){
 AX.boot('admin.html',()=>{
   document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>tab(b.dataset.t)));
   CF=AX.form({mount:'cForm',table:'catalogos',title:'Nuevo elemento de catálogo',label:r=>r.tipo+' · '+r.valor,
-    fields:[{k:'tipo',l:'Catálogo',t:'select',req:1,opts:()=>AX.uniq(TIPOS.concat(AX.db.catalogos.map(c=>c.tipo)))},{k:'valor',l:'Valor',req:1},{k:'extra',l:'Dato extra (tarifa, etc.)',hint:'Ej. tarifa $/kg'},{k:'activo',l:'Activo',t:'select',blank:false,opts:['SI','NO']}],
-    defaults:()=>({activo:'SI'}),after:()=>CT.render()});
-  CT=AX.table({mount:'cTable',title:'Catálogos',sub:'Alimentan las listas de los formularios. Marca NO en Activo para ocultar sin borrar.',csv:'catalogos',sort:'tipo',
-    rows:()=>AX.db.catalogos,cols:[{k:'tipo',l:'Catálogo'},{k:'valor',l:'Valor'},{k:'extra',l:'Extra'},{k:'activo',l:'Activo',html:r=>AX.statusTag(r.activo==='NO'?'Inactivo':'Activo')}],
+    fields:[{k:'tipo',l:'Catálogo',t:'select',req:1,opts:()=>AX.uniq(TIPOS.concat(AX.db.catalogos.map(c=>c.tipo)))},{k:'valor',l:'Valor / ID',req:1},{k:'extra',l:'Nombre o dato extra',hint:'Nombre del color, tela, proveedor… o tarifa $/kg'},{k:'activo',l:'Estatus',t:'select',blank:false,opts:[['SI','ACTIVO'],['NO','INACTIVO']]}],
+    defaults:()=>({activo:'SI'}),after:()=>{CT.render();TT.render();KT.render();PT.render();fillB();}});
+  CT=AX.table({mount:'cTable',title:'Catálogos',sub:'Alimentan las listas de los formularios. Marca INACTIVO para ocultar sin borrar. Usa el buscador para filtrar por catálogo.',csv:'catalogos',sort:'tipo',
+    rows:()=>AX.db.catalogos,cols:[{k:'tipo',l:'Catálogo'},{k:'valor',l:'Valor / ID'},{k:'extra',l:'Nombre / extra'},{k:'activo',l:'Activo',html:r=>AX.statusTag(r.activo==='NO'?'Inactivo':'Activo')}],
     onEdit:r=>CF.edit(r),onDelete:r=>AX.confirmDelete('catalogos',r,r.valor,()=>CT.render())});
   HT=AX.table({mount:'hTable',title:'Historial de cambios',sub:'Altas, cambios y bajas. En modo Drive el historial completo está en la hoja "historial".',csv:'historial',sort:'fecha',dir:-1,
     rows:()=>AX.db.historial,cols:[{k:'fecha',l:'Fecha'},{k:'usuario',l:'Usuario'},{k:'accion',l:'Acción',html:r=>AX.statusTag(r.accion)},{k:'tabla',l:'Hoja'},{k:'registro',l:'Registro'},{k:'detalle',l:'Detalle',html:r=>'<span title="'+AX.esc(r.detalle)+'">'+AX.esc(String(r.detalle).slice(0,90))+'</span>'}]});
+  // ---- Configuración de tela ----
+  const fillB=()=>{[['bTej','Tejido'],['bComp','Composición'],['bCal','Calibre'],['bQual','Calidad algodón']].forEach(([id,t])=>{const v=$(id).value;$(id).innerHTML=AX.options(AX.catPairs(t),v);});preview();};
+  const preview=()=>{if(!$('bTej').value)return;const b=AX.buildTela($('bTej').value,$('bComp').value,$('bCal').value,$('bQual').value);$('bCode').value=b.code;$('bName').value=b.name;
+    const ex=AX.db.catalogos.find(c=>c.tipo==='Tela'&&c.valor===b.code);if(ex){$('bName').value=ex.extra;$('bAct').value=ex.activo==='NO'?'NO':'SI';}AX.msg(ex?'Esta tela ya existe; al guardar se actualiza su nombre/estatus.':'', 'info','tmsg');};
+  ['bTej','bComp','bCal','bQual'].forEach(id=>$(id).addEventListener('change',preview));
+  $('bSave').addEventListener('click',async()=>{const code=$('bCode').value,name=$('bName').value.trim().toUpperCase();if(!code||!name)return AX.msg('Completa la tela.','error','tmsg');
+    const ex=AX.db.catalogos.find(c=>c.tipo==='Tela'&&c.valor===code);
+    try{await AX.save('catalogos',Object.assign({},ex||{},{tipo:'Tela',valor:code,extra:name,activo:$('bAct').value}));AX.msg((ex?'Tela actualizada: ':'Tela creada: ')+code,'success','tmsg');TT.render();CT.render();}catch(e){AX.msg(e.message,'error','tmsg');}});
+  const actTag=r=>AX.statusTag(r.activo==='NO'?'Inactivo':'Activo');
+  TT=AX.table({mount:'telaTable',title:'Telas',sub:'Código, nombre y sus partes. Edita o desactiva en la pestaña Catálogos.',csv:'telas',sort:'valor',
+    rows:()=>AX.db.catalogos.filter(c=>c.tipo==='Tela'&&/^[A-Z]{2}-\d{5}[A-Z]{2}$/.test(c.valor)).map(c=>Object.assign({},c,AX.parseTela(c.valor)||{})),
+    cols:[{k:'valor',l:'Code'},{k:'extra',l:'Name'},{k:'tejidoN',l:'Tejido'},{k:'composicionN',l:'Composición'},{k:'calibreN',l:'Calibre'},{k:'calidadN',l:'Calidad algodón'},{k:'activo',l:'Estatus',html:actTag}],
+    actions:()=>'<button class="light small" data-a="load" type="button">Cargar</button> ',
+    onAction:(a,r)=>{const p=AX.parseTela(r.valor);if(!p)return;$('bTej').value=p.tejido;$('bComp').value=p.composicion;$('bCal').value=p.calibre;$('bQual').value=p.calidad;preview();window.scrollTo({top:0,behavior:'smooth'});}});
+  KT=AX.table({mount:'colorTable',title:'Colores',sub:'ID y nombre. Agrega colores en Catálogos › Color.',csv:'colores',sort:'extra',pageSize:200,
+    rows:()=>AX.db.catalogos.filter(c=>c.tipo==='Color'&&c.activo!=='NO'),cols:[{k:'valor',l:'ID'},{k:'extra',l:'Color'}]});
+  PT=AX.table({mount:'partsTable',title:'Partes del código y proveedores',csv:'configuracion_tela',sort:'tipo',pageSize:200,
+    rows:()=>AX.db.catalogos.filter(c=>PARTS.includes(c.tipo)),cols:[{k:'tipo',l:'Catálogo'},{k:'valor',l:'ID'},{k:'extra',l:'Nombre'},{k:'activo',l:'Estatus',html:actTag}]});
+  fillB();
   const c=AX.cfg();$('apiUrl').value=c.API_URL;$('usuario').value=c.usuario;modeBox();
   $('saveCfg').addEventListener('click',()=>{const u=$('apiUrl').value.trim();if(u&&!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(u))return AX.msg('La URL debe ser de Apps Script y terminar en /exec.','error','dmsg');AX.setCfg({API_URL:u,usuario:$('usuario').value.trim()});modeBox();AX.msg('Conexión guardada. Recarga las páginas para usarla.','success','dmsg');});
   $('test').addEventListener('click',async()=>{try{AX.setCfg({API_URL:$('apiUrl').value.trim()});const d=await AX.api('ping');AX.msg('Conexión correcta · hoja: '+(d.sheet||'')+(d.url?' · '+d.url:''),'success','dmsg');}catch(e){AX.msg('No conecta: '+e.message,'error','dmsg');}modeBox();});

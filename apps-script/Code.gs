@@ -24,10 +24,10 @@
 var TABLES = {
   oc_hilo:     ['id', 'fecha', 'pedido', 'proveedor', 'partida', 'descripcion', 'kg', 'costo', 'notas'],
   recibo_hilo: ['id', 'fecha', 'pedido', 'partida', 'remision', 'kg', 'costo', 'fecha_pago', 'notas'],
-  programa:    ['id', 'fecha', 'pedido_hilo', 'pedido_tejido', 'pedido_acabado', 'tela', 'tejido', 'color', 'kg', 'notas'],
-  rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus'],
-  rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo'],
-  embarque:    ['id', 'po', 'partida', 'color', 'kg', 'nombre', 'composicion', 'peso', 'ancho', 'fecha_tejido', 'fecha_acabado', 'fecha_embarque', 'estatus'],
+  programa:    ['id', 'fecha', 'pedido_hilo', 'pedido_tejido', 'pedido_acabado', 'tela', 'tejido', 'color', 'kg', 'notas', 'proveedor'],
+  rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus', 'tela'],
+  rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo', 'tela'],
+  embarque:    ['id', 'po', 'partida', 'color', 'kg', 'nombre', 'composicion', 'peso', 'ancho', 'fecha_tejido', 'fecha_acabado', 'fecha_embarque', 'estatus', 'tela'],
   catalogos:   ['id', 'tipo', 'valor', 'extra', 'activo'],
   historial:   ['id', 'fecha', 'usuario', 'accion', 'tabla', 'registro', 'detalle']
 };
@@ -76,7 +76,9 @@ function sheet_(t) {
   var sh = ss.getSheetByName(t);
   var head = TABLES[t];
   if (!sh) sh = ss.insertSheet(t);
-  if (sh.getLastRow() === 0) {
+  var cur = sh.getLastRow() === 0 ? [] : sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0];
+  if (cur.length < head.length || cur[0] === '') {
+    // Hoja nueva o con columnas nuevas al final (versiones posteriores del programa)
     sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#08776b').setFontColor('#ffffff');
     sh.setFrozenRows(1);
   }
