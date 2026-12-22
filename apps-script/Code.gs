@@ -1,12 +1,12 @@
 /**
  * =====================================================================
- *  Pedidos de Tela Aliltex · JV International
+ *  Programa de Tela · JV International
  *  Backend en Google Apps Script (va pegado DENTRO de la hoja de Google
- *  "Aliltex · Base de datos", menú Extensiones › Apps Script).
+ *  "Programa de Tela · Base de datos", menú Extensiones › Apps Script).
  *
  *  Primera vez:
  *   1. Ejecuta la función  setup  (botón ▶ con "setup" seleccionado) y autoriza.
- *      - Crea en tu Drive la carpeta "Aliltex · Pedidos de Tela" con subcarpetas.
+ *      - Crea en tu Drive la carpeta "Programa de Tela" con subcarpetas.
  *      - Mueve esta hoja a la carpeta "Base de datos".
  *      - Crea las pestañas con sus encabezados (si no existen).
  *      - Programa un respaldo diario a la carpeta "Respaldos".
@@ -22,16 +22,15 @@
  */
 
 var TABLES = {
-  oc_hilo:     ['id', 'fecha', 'pedido', 'proveedor', 'partida', 'descripcion', 'kg', 'costo', 'notas'],
+  ordenes:     ['id', 'tipo', 'pedido', 'fecha', 'proveedor', 'partida', 'pedido_hilo', 'pedido_tejido', 'tela', 'descripcion', 'color', 'kg', 'costo', 'estatus', 'notas'],
   recibo_hilo: ['id', 'fecha', 'pedido', 'partida', 'remision', 'kg', 'costo', 'fecha_pago', 'notas'],
-  programa:    ['id', 'fecha', 'pedido_hilo', 'pedido_tejido', 'pedido_acabado', 'tela', 'tejido', 'color', 'kg', 'notas', 'proveedor'],
-  rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus', 'tela'],
+  rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus', 'tela', 'notas'],
   rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo', 'tela'],
   embarque:    ['id', 'po', 'partida', 'color', 'kg', 'nombre', 'composicion', 'peso', 'ancho', 'fecha_tejido', 'fecha_acabado', 'fecha_embarque', 'estatus', 'tela'],
   catalogos:   ['id', 'tipo', 'valor', 'extra', 'activo'],
   historial:   ['id', 'fecha', 'usuario', 'accion', 'tabla', 'registro', 'detalle']
 };
-var ROOT_FOLDER = 'Aliltex · Pedidos de Tela';
+var ROOT_FOLDER = 'Programa de Tela';
 var SUBFOLDERS = ['Base de datos', 'Respaldos', 'Remisiones/1 Hilo', 'Remisiones/2 Tejido', 'Remisiones/3 Acabado', 'Remisiones/4 Embarque', 'Órdenes de compra', 'Reportes'];
 var KEEP_BACKUPS = 60;
 var TZ = Session.getScriptTimeZone() || 'America/Mexico_City';
@@ -218,7 +217,7 @@ function respaldoDiario() {
   var rootId = props.getProperty('ROOT_FOLDER_ID');
   var root = rootId ? DriveApp.getFolderById(rootId) : getOrCreateFolder_(DriveApp.getRootFolder(), ROOT_FOLDER);
   var folder = getOrCreateFolder_(root, 'Respaldos');
-  var name = 'Respaldo Aliltex ' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HHmm');
+  var name = 'Respaldo Programa de Tela ' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HHmm');
   DriveApp.getFileById(ss.getId()).makeCopy(name, folder);
   // Conserva solo los últimos KEEP_BACKUPS
   var files = [], it = folder.getFiles();

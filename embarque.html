@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
-<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
-<title>Embarques | JV International</title>
+<meta name="description" content="Programa de Tela - JV International"/>
+<title>Embarques | Programa de Tela · JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
 <script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
 </head><body><div class="app"><aside></aside><main>
-<header><div><h1>Embarques (salidas)</h1><p>Partidas terminadas que salen de Aliltex por orden de compra JV. Captura una o varias partidas a la vez y da seguimiento a su estatus.</p></div><div class="status" id="status">Conectando…</div></header>
+<header><div><h1>Embarques (salidas)</h1><p>Último paso del programa: partidas terminadas que salen de Aliltex contra cada orden de acabado (PO JV). Captura una o varias partidas a la vez y da seguimiento a su estatus.</p></div><div class="status" id="status">Conectando…</div></header>
 <div class="msg" id="msg"></div>
 <section class="kpis no-print" id="kpis"></section>
 <section id="eForm" class="no-print"></section>
@@ -35,7 +35,7 @@ function refresh(){kpis();T.render();F.refresh();}
 AX.boot('embarque.html',()=>{
   F=AX.form({mount:'eForm',table:'embarque',title:'Nueva salida / embarque',label:r=>r.po+' · partida '+r.partida,
     extra:'<div style="margin-top:12px"><label for="multi">VARIAS PARTIDAS A LA VEZ (una por línea; opcional: partida, kg)</label><textarea id="multi" rows="3" placeholder="200531\n200532, 488.5\n200533"></textarea><div class="hint">Si llenas esta lista, se crea una salida por partida con los mismos datos de arriba (el campo Partida se ignora).</div></div>',
-    fields:[{k:'po',l:'PO JV',req:1,list:()=>AX.uniq(AX.db.programa.map(p=>p.pedido_acabado).concat(AX.db.embarque.map(r=>r.po))).sort().reverse()},{k:'partida',l:'Partida',list:()=>AX.db.rem_acabado.filter(r=>!AX.db.embarque.some(e=>e.partida===r.partida)).map(r=>[r.partida,r.pedido+' · '+r.color+' · '+nf.format(AX.kgAca(r))+' kg']),
+    fields:[{k:'po',l:'PO JV',req:1,list:()=>AX.uniq(AX.pedidos('Acabado').concat(AX.db.embarque.map(r=>r.po))).sort().reverse(),onChange:(v,el)=>{const o=AX.ordenes('Acabado').find(x=>x.pedido===v.toUpperCase());if(o&&!el('tela').value)el('tela').value=o.tela;}},{k:'partida',l:'Partida',list:()=>AX.db.rem_acabado.filter(r=>!AX.db.embarque.some(e=>e.partida===r.partida)).map(r=>[r.partida,r.pedido+' · '+r.color+' · '+nf.format(AX.kgAca(r))+' kg']),
         onChange:(v,el)=>{const a=AX.db.rem_acabado.find(r=>r.partida===v.trim());if(!a)return;if(!el('po').value)el('po').value=a.pedido;if(!el('color').value)el('color').value=a.color;if(a.tela)el('tela').value=a.tela;el('kg').value=AX.kgAca(a);if(a.fecha_envio)el('fecha_acabado').value=a.fecha_envio;const t=AX.db.rem_tejido.find(r=>r.partida===a.partida);if(t&&t.fecha)el('fecha_tejido').value=t.fecha;if(AX.acaRecibido(a))el('estatus').value='Pendiente de envio';}},
       {k:'color',l:'Color / tono',req:1,list:()=>AX.colorOptions().concat(AX.uniq(AX.db.embarque.map(r=>r.color)))},{k:'kg',l:'Kg',t:'number',req:1},
       {k:'tela',l:'Tela',t:'select',blank:'Sin tela',opts:()=>AX.catPairs('Tela')},

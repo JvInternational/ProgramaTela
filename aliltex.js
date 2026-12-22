@@ -1,8 +1,9 @@
 /* =====================================================================
-   aliltex.js · Núcleo del programa Pedidos de Tela Aliltex
+   aliltex.js · Núcleo del Programa de Tela (Aliltex)
    JV International
    - Datos: Google Sheets vía Apps Script (modo Drive) o navegador (modo local).
-   - Cálculos de la cadena: OC hilo → recibo hilo → programa → tejido → acabado → embarque.
+   - Cadena: órdenes de compra (hilo, tejido, acabado) → recepción de hilo → programa de tejido
+     → programa de acabado → embarque.
    - Componentes de pantalla: menú lateral, formularios y tablas.
    ===================================================================== */
 (function () {
@@ -10,19 +11,18 @@
 
   /* ---------- Esquema: cada tabla = una hoja en Google Sheets ---------- */
   const TABLES = {
-    oc_hilo:     ['id', 'fecha', 'pedido', 'proveedor', 'partida', 'descripcion', 'kg', 'costo', 'notas'],
+    ordenes:     ['id', 'tipo', 'pedido', 'fecha', 'proveedor', 'partida', 'pedido_hilo', 'pedido_tejido', 'tela', 'descripcion', 'color', 'kg', 'costo', 'estatus', 'notas'],
     recibo_hilo: ['id', 'fecha', 'pedido', 'partida', 'remision', 'kg', 'costo', 'fecha_pago', 'notas'],
-    programa:    ['id', 'fecha', 'pedido_hilo', 'pedido_tejido', 'pedido_acabado', 'tela', 'tejido', 'color', 'kg', 'notas', 'proveedor'],
-    rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus', 'tela'],
+    rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus', 'tela', 'notas'],
     rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo', 'tela'],
     embarque:    ['id', 'po', 'partida', 'color', 'kg', 'nombre', 'composicion', 'peso', 'ancho', 'fecha_tejido', 'fecha_acabado', 'fecha_embarque', 'estatus', 'tela'],
     catalogos:   ['id', 'tipo', 'valor', 'extra', 'activo'],
     historial:   ['id', 'fecha', 'usuario', 'accion', 'tabla', 'registro', 'detalle']
   };
   const NUM = new Set(['kg', 'costo', 'partida_n', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'tarifa', 'peso']);
-  const PREFIX = { oc_hilo: 'OCH', recibo_hilo: 'RHI', programa: 'PRG', rem_tejido: 'RTJ', rem_acabado: 'RAC', embarque: 'EMB', catalogos: 'CAT', historial: 'HIS' };
-  const LOCAL_KEY = 'aliltex_db_v1', CACHE_KEY = 'aliltex_cache_v1', CFG_KEY = 'aliltex_cfg_v1', PIN_KEY = 'aliltex_pin';
-  const TABLE_NAMES = { oc_hilo: 'Órdenes de hilo', recibo_hilo: 'Recepciones de hilo', programa: 'Programa de tejido', rem_tejido: 'Remisiones de tejido', rem_acabado: 'Remisiones de acabado', embarque: 'Embarques', catalogos: 'Catálogos', historial: 'Historial' };
+  const PREFIX = { ordenes: 'OC', recibo_hilo: 'RHI', rem_tejido: 'RTJ', rem_acabado: 'RAC', embarque: 'EMB', catalogos: 'CAT', historial: 'HIS' };
+  const LOCAL_KEY = 'programatela_db_v2', CACHE_KEY = 'programatela_cache_v2', CFG_KEY = 'aliltex_cfg_v1', PIN_KEY = 'aliltex_pin';
+  const TABLE_NAMES = { ordenes: 'Órdenes de compra', recibo_hilo: 'Recepción de hilo', rem_tejido: 'Programa de tejido (remisiones)', rem_acabado: 'Programa de acabado (remisiones)', embarque: 'Embarques', catalogos: 'Catálogos', historial: 'Historial' };
   const EMB_STATUS = ['Pendiente por procesar', 'En proceso de tejido', 'En proceso de acabado', 'Pendiente de envio', 'Enviado'];
 
   /* ---------- Utilidades ---------- */
@@ -60,7 +60,7 @@
     let p = '';
     try { p = sessionStorage.getItem(PIN_KEY) || ''; } catch (e) {}
     if (!p || force) {
-      p = String(window.prompt('PIN de acceso (Pedidos de Tela):') || '').trim();
+      p = String(window.prompt('PIN de acceso (Programa de Tela):') || '').trim();
       if (p) try { sessionStorage.setItem(PIN_KEY, p); } catch (e) {}
     }
     return p;
@@ -219,10 +219,42 @@
   const acaRecibido = r => /recib/i.test(r.estatus);
   const danado = r => /barrado total|dañad|danad|rechaz/i.test(r.comentarios || '');
   const embEnviado = r => /enviado|embarcado/i.test(r.estatus);
+  const tejRemisionado = r => !!r.remision && !/^tejido$/i.test(r.estatus);
 
-  /** Órdenes de hilo con recibido, saldo y estado. */
+  /** Órdenes de compra por tipo (Hilo, Tejido, Acabado). */
+  const ordenes = tipo => DB.ordenes.filter(o => !tipo || o.tipo === tipo);
+  const pedidos = tipo => uniq(ordenes(tipo).map(o => o.pedido)).sort().reverse();
+
+  /** Cadena de un pedido de acabado (o tejido): sus pedidos de tejido e hilo según las OC. */
+  function chainOf(ped) {
+    const a = DB.ordenes.filter(o => o.tipo === 'Acabado' && o.pedido === ped);
+    if (a.length) return { acabado: ped, tejido: uniq(a.map(o => o.pedido_tejido)), hilo: uniq(a.map(o => o.pedido_hilo)) };
+    const t = DB.ordenes.filter(o => o.tipo === 'Tejido' && o.pedido === ped);
+    if (t.length) return { acabado: '', tejido: [ped], hilo: uniq(t.map(o => o.pedido_hilo)) };
+    return { acabado: ped, tejido: [], hilo: [] };
+  }
+
+  /** Conjunto de pedidos (de cualquier tipo) ligados a uno dado, en toda la cadena. */
+  function relatedPOs(pedido) {
+    if (!pedido) return null;
+    const s = new Set([pedido]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      DB.ordenes.forEach(o => {
+        const g = [o.pedido, o.pedido_tejido, o.pedido_hilo].filter(Boolean);
+        if (g.some(x => s.has(x)) && g.some(x => !s.has(x))) {
+          // Desde hilo/tejido se baja a todo; desde acabado solo se sube por su propia línea
+          if (s.has(o.pedido) || s.has(o.pedido_tejido) || s.has(o.pedido_hilo)) { g.forEach(x => { if (!s.has(x)) { s.add(x); grew = true; } }); }
+        }
+      });
+    }
+    return s;
+  }
+
+  /** OC de hilo con recibido, saldo y estado (por pedido y partida). */
   function ocHilo() {
-    return DB.oc_hilo.map(o => {
+    return ordenes('Hilo').map(o => {
       const recs = DB.recibo_hilo.filter(r => r.pedido === o.pedido && String(r.partida || 1) === String(o.partida || 1));
       const recibido = recs.reduce((s, r) => s + num(r.kg), 0);
       const saldo = recibido - num(o.kg);
@@ -232,24 +264,35 @@
     });
   }
 
-  /** Pedidos de acabado que pertenecen a un pedido (hilo, tejido o acabado). */
-  function acabadoPOsOf(pedido) {
-    if (!pedido) return null;
-    const s = new Set([pedido]);
-    DB.programa.forEach(p => { if (p.pedido_hilo === pedido || p.pedido_tejido === pedido || p.pedido_acabado === pedido) { s.add(p.pedido_acabado); s.add(p.pedido_tejido); } });
-    s.delete('');
-    return s;
+  /** Remisiones de tejido con su cadena resuelta. */
+  function tejidoRows() {
+    return DB.rem_tejido.map(r => { const c = chainOf(r.pedido); return Object.assign({}, r, { kg_total: kgTej(r), rollos: rollosTej(r), importe: importeTej(r), ped_tejido: c.tejido.join(', '), ped_hilo: c.hilo.join(', '), _tej: c.tejido, _hilo: c.hilo }); });
   }
 
-  /** Avance del programa por pedido de acabado + color. */
-  function programaAvance() {
-    return DB.programa.map(p => {
-      const pos = new Set([p.pedido_acabado, p.pedido_tejido].filter(Boolean));
+  /** Avance de las OC de tejido: kg ordenados vs tejidos (remisionados y en piso). */
+  function ocTejido() {
+    const rows = tejidoRows();
+    return ordenes('Tejido').map(o => {
+      const sameT = ordenes('Tejido').filter(x => x.pedido === o.pedido);
+      const mine = rows.filter(r => (r._tej.includes(o.pedido) || r.pedido === o.pedido) && (sameT.length === 1 || !r._hilo.length || r._hilo.includes(o.pedido_hilo)) && (!o.tela || !r.tela || r.tela === o.tela || sameT.filter(x => x.pedido_hilo === o.pedido_hilo).length === 1));
+      const kgRem = mine.filter(tejRemisionado).reduce((s, r) => s + r.kg_total, 0);
+      const kgPiso = mine.filter(r => !tejRemisionado(r)).reduce((s, r) => s + r.kg_total, 0);
+      const hilo = ocHilo().filter(h => h.pedido === o.pedido_hilo);
+      const hiloRec = hilo.reduce((s, h) => s + h.recibido, 0);
+      const kg = num(o.kg), hecho = kgRem + kgPiso;
+      const estado = hecho === 0 ? 'Sin iniciar' : hecho >= kg * 0.97 && kg ? 'Completo' : 'En tejido';
+      return Object.assign({}, o, { kgRem, kgPiso, kgTejido: hecho, pendiente: Math.max(0, kg - hecho), avance: kg ? hecho / kg : 0, hiloRec, partidas: mine.length, rollos: mine.reduce((s, r) => s + r.rollos, 0), importe: mine.reduce((s, r) => s + r.importe, 0), estado });
+    });
+  }
+
+  /** Avance de las OC de acabado por color: tejido, acabado, dañado, embarcado. */
+  function ocAcabado() {
+    return ordenes('Acabado').map(p => {
       const ck = colorKey(p.color);
-      const match = r => pos.has(r.pedido) && colorKey(r.color) === ck;
+      const match = r => r.pedido === p.pedido && colorKey(r.color) === ck;
       const tej = DB.rem_tejido.filter(match);
       const aca = DB.rem_acabado.filter(match);
-      const emb = DB.embarque.filter(r => pos.has(r.po) && colorKey(r.color) === ck);
+      const emb = DB.embarque.filter(r => r.po === p.pedido && colorKey(r.color) === ck);
       const kgTejido = tej.reduce((s, r) => s + kgTej(r), 0);
       const kgEnviadoAca = aca.reduce((s, r) => s + kgAca(r), 0);
       const kgAcabado = aca.filter(acaRecibido).reduce((s, r) => s + kgAca(r), 0);
@@ -257,49 +300,51 @@
       const kgEmb = emb.filter(embEnviado).reduce((s, r) => s + num(r.kg), 0);
       const kgEmbTotal = emb.reduce((s, r) => s + num(r.kg), 0);
       const prog = num(p.kg);
-      const base = Math.max(kgAcabado, kgEnviadoAca, kgEmb);
-      const estado = base === 0 && kgTejido === 0 ? 'Sin iniciar' : kgEmb >= prog * 0.97 ? 'Completo' : kgEmb > 0 ? 'Entrega parcial' : kgAcabado > 0 || kgEnviadoAca > 0 ? 'En acabado' : 'En tejido';
-      return Object.assign({}, p, { kgTejido, kgEnviadoAca, kgAcabado, kgDanado, kgEmb, kgEmbTotal, pendiente: Math.max(0, prog - Math.max(kgAcabado, kgEmb)), avance: prog ? Math.max(kgAcabado, kgEmb) / prog : 0, estado, nTej: tej.length, nAca: aca.length, nEmb: emb.length });
+      const hecho = Math.max(kgAcabado, kgEmb);
+      const estado = /cerrad/i.test(p.estatus) && hecho >= prog * 0.9 ? 'Completo' : kgEnviadoAca === 0 && kgTejido === 0 && kgEmb === 0 ? 'Sin iniciar' : kgEmb >= prog * 0.97 ? 'Completo' : kgEmb > 0 ? 'Entrega parcial' : kgEnviadoAca > 0 ? 'En acabado' : 'En tejido';
+      return Object.assign({}, p, { kgTejido, kgEnviadoAca, kgAcabado, kgDanado, kgEmb, kgEmbTotal, pendiente: Math.max(0, prog - hecho), avance: prog ? hecho / prog : 0, importe: aca.reduce((s, r) => s + importeAca(r), 0), estado, nTej: tej.length, nAca: aca.length, nEmb: emb.length });
     });
   }
 
   /** Trazabilidad por partida (lote): tejido → acabado → embarque. */
   function partidas() {
     const map = new Map();
-    const get = k => { if (!map.has(k)) map.set(k, { partida: k, pedido: '', color: '', tejido: null, acabado: null, embarque: null }); return map.get(k); };
-    DB.rem_tejido.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.tejido = r; p.pedido = p.pedido || r.pedido; p.color = p.color || r.color; });
-    DB.rem_acabado.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.acabado = r; p.pedido = p.pedido || r.pedido; p.color = p.color || r.color; });
-    DB.embarque.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.embarque = r; p.pedido = p.pedido || r.po; p.color = p.color || r.color; });
+    const get = k => { if (!map.has(k)) map.set(k, { partida: k, pedido: '', color: '', tela: '', tejido: null, acabado: null, embarque: null }); return map.get(k); };
+    DB.rem_tejido.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.tejido = r; p.pedido = p.pedido || r.pedido; p.color = p.color || r.color; p.tela = p.tela || r.tela; });
+    DB.rem_acabado.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.acabado = r; p.pedido = p.pedido || r.pedido; p.color = p.color || r.color; p.tela = p.tela || r.tela; });
+    DB.embarque.forEach(r => { if (!r.partida) return; const p = get(r.partida); p.embarque = r; p.pedido = p.pedido || r.po; p.color = p.color || r.color; p.tela = p.tela || r.tela; });
     return [...map.values()].map(p => {
       const kt = p.tejido ? kgTej(p.tejido) : 0, ka = p.acabado ? kgAca(p.acabado) : 0, ke = p.embarque ? num(p.embarque.kg) : 0;
       return Object.assign(p, { kgTejido: kt, kgAcabado: ka, kgEmbarque: ke, mermaAcabado: kt && ka ? 1 - ka / kt : NaN });
     });
   }
 
-  /** Resumen de la cadena completa (opcionalmente filtrada). */
+  /** Resumen de la cadena completa (opcionalmente filtrada por pedido, tela, color y fechas). */
   function cadena(f) {
     f = f || {};
-    let pos = acabadoPOsOf(f.pedido);
-    if (f.tela) { const t = new Set(DB.programa.filter(p => p.tela === f.tela).map(p => p.pedido_acabado)); pos = pos ? new Set([...pos].filter(x => t.has(x))) : t; }
+    let pos = relatedPOs(f.pedido);
+    if (f.tela) { const t = new Set(DB.ordenes.filter(o => o.tela === f.tela).flatMap(o => [o.pedido, o.pedido_tejido, o.pedido_hilo]).filter(Boolean)); pos = pos ? new Set([...pos].filter(x => t.has(x))) : t; }
     const inPO = p => !pos || pos.has(p);
-    const hiloPOs = pos ? new Set(DB.programa.filter(p => pos.has(p.pedido_acabado) || (f.pedido && p.pedido_hilo === f.pedido)).map(p => p.pedido_hilo).concat(f.pedido ? [f.pedido] : [])) : null;
     const ck = f.color ? colorKey(f.color) : '';
     const okC = c => !ck || colorKey(c) === ck;
     const okD = d => (!f.desde || (d && d >= f.desde)) && (!f.hasta || (d && d <= f.hasta));
     const dateless = d => !f.desde && !f.hasta ? true : okD(d);
-    const oc = ocHilo().filter(o => !hiloPOs || hiloPOs.has(o.pedido));
-    const rec = DB.recibo_hilo.filter(r => (!hiloPOs || hiloPOs.has(r.pedido)) && dateless(r.fecha));
+    const oc = ocHilo().filter(o => inPO(o.pedido));
+    const rec = DB.recibo_hilo.filter(r => inPO(r.pedido) && dateless(r.fecha));
+    const octj = ordenes('Tejido').filter(o => inPO(o.pedido));
     const tej = DB.rem_tejido.filter(r => inPO(r.pedido) && okC(r.color) && dateless(r.fecha));
     const aca = DB.rem_acabado.filter(r => inPO(r.pedido) && okC(r.color) && dateless(r.fecha_recibo || r.fecha_envio));
     const emb = DB.embarque.filter(r => inPO(r.po) && okC(r.color) && dateless(r.fecha_embarque || r.fecha_acabado));
-    const prog = DB.programa.filter(p => inPO(p.pedido_acabado) && okC(p.color));
+    const prog = ordenes('Acabado').filter(p => inPO(p.pedido) && okC(p.color));
     const s = {
-      oc, rec, tej, aca, emb, prog,
+      oc, rec, octj, tej, aca, emb, prog,
       kgOrdenado: oc.reduce((a, o) => a + num(o.kg), 0),
       kgRecibido: rec.reduce((a, r) => a + num(r.kg), 0),
       costoHilo: rec.reduce((a, r) => a + num(r.kg) * num(r.costo), 0),
+      kgOcTejido: octj.reduce((a, o) => a + num(o.kg), 0),
       kgProgramado: prog.reduce((a, p) => a + num(p.kg), 0),
       kgTejido: tej.reduce((a, r) => a + kgTej(r), 0),
+      kgTejPiso: tej.filter(r => !tejRemisionado(r)).reduce((a, r) => a + kgTej(r), 0),
       costoTejido: tej.reduce((a, r) => a + importeTej(r), 0),
       kgAcabadoEnv: aca.reduce((a, r) => a + kgAca(r), 0),
       kgAcabado: aca.filter(acaRecibido).reduce((a, r) => a + kgAca(r), 0),
@@ -308,7 +353,6 @@
       kgEmbarcado: emb.filter(embEnviado).reduce((a, r) => a + num(r.kg), 0),
       kgEmbTotal: emb.reduce((a, r) => a + num(r.kg), 0)
     };
-    // Merma de acabado solo sobre partidas que tienen tejido y acabado (comparación justa)
     const ps = partidas().filter(p => p.tejido && p.acabado && inPO(p.pedido) && okC(p.color));
     s.partidasComparadas = ps.length;
     s.kgTejComparado = ps.reduce((a, p) => a + p.kgTejido, 0);
@@ -321,7 +365,7 @@
 
   /* ---------- Pantalla: menú lateral y estado ---------- */
   const NAV = [
-    ['PEDIDOS DE TELA', [['hilo.html', 'Órdenes de hilo'], ['programa.html', 'Programa de tejido'], ['tejido.html', 'Remisiones de tejido'], ['acabado.html', 'Remisiones de acabado'], ['embarque.html', 'Embarques']]],
+    ['PROGRAMA DE TELA', [['ordenes.html', 'Órdenes de compra'], ['hilo.html', 'Recepción de hilo'], ['tejido.html', 'Programa de tejido'], ['acabado.html', 'Programa de acabado'], ['embarque.html', 'Embarques']]],
     ['ANÁLISIS', [['dashboard.html', 'Dashboard'], ['trazabilidad.html', 'Trazabilidad'], ['database.html', 'Base de datos']]],
     ['SISTEMA', [['admin.html', 'Administración']]]
   ];
@@ -371,7 +415,7 @@
     if (f.t === 'select') inp = '<select id="' + id + '"></select>';
     else if (f.t === 'textarea') inp = '<textarea id="' + id + '" rows="2"></textarea>';
     else inp = '<input id="' + id + '" type="' + (f.t || 'text') + '"' + (f.t === 'number' ? ' step="any" min="0"' : '') + (f.list ? ' list="' + id + '_dl"' : '') + (f.ph ? ' placeholder="' + esc(f.ph) + '"' : '') + (f.ro ? ' readonly' : '') + '/>' + (f.list ? '<datalist id="' + id + '_dl"></datalist>' : '');
-    return '<div class="' + (f.span ? 'span' + f.span : '') + '">' + lab + inp + (f.hint ? '<div class="hint">' + esc(f.hint) + '</div>' : '') + '</div>';
+    return '<div data-k="' + f.k + '" class="' + (f.span ? 'span' + f.span : '') + '">' + lab + inp + (f.hint ? '<div class="hint">' + esc(f.hint) + '</div>' : '') + '</div>';
   }
   function fmtCell(c, r) {
     let v = c.f ? c.f(r) : r[c.k];
@@ -466,16 +510,22 @@
       fillOptions();
       opts.fields.forEach(f => { const v = row[f.k] ?? ''; const e = el(f.k); if (f.t === 'select' && v !== '' && ![...e.options].some(o => o.value === String(v))) e.insertAdjacentHTML('beforeend', options([v])); e.value = v; });
     }
+    function vis() {
+      const r = {}; opts.fields.forEach(f => { r[f.k] = el(f.k).value; });
+      opts.fields.forEach(f => { if (f.show) el(f.k).closest('[data-k]').style.display = f.show(r) ? '' : 'none'; });
+      if (opts.onVis) opts.onVis(r);
+    }
     function reset() {
       editing = null;
       setValues(opts.defaults ? opts.defaults() : {});
+      vis();
       root.querySelector('.ftitle').textContent = opts.title;
       root.querySelector('.fcancel').hidden = true;
       if (opts.onReset) opts.onReset();
     }
     function read() {
       const r = editing ? Object.assign({}, editing) : {};
-      opts.fields.forEach(f => { r[f.k] = el(f.k).value.trim(); });
+      opts.fields.forEach(f => { r[f.k] = el(f.k).value.trim(); if (f.show && el(f.k).closest('[data-k]').style.display === 'none') r[f.k] = ''; });
       return r;
     }
     async function doSave() {
@@ -496,11 +546,11 @@
     root.querySelector('.fsave').addEventListener('click', doSave);
     root.querySelector('.freset').addEventListener('click', reset);
     root.querySelector('.fcancel').addEventListener('click', reset);
-    opts.fields.forEach(f => { if (f.onChange) el(f.k).addEventListener('change', () => f.onChange(el(f.k).value, el)); });
+    opts.fields.forEach(f => { if (f.onChange) el(f.k).addEventListener('change', () => { f.onChange(el(f.k).value, el); vis(); }); else el(f.k).addEventListener('change', vis); });
     reset();
     return {
-      edit(row) { editing = row; setValues(row); root.querySelector('.ftitle').textContent = 'Editar · ' + (opts.label ? opts.label(row) : row.id); root.querySelector('.fcancel').hidden = false; root.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (opts.onEdit) opts.onEdit(row); },
-      reset, el, refresh: fillOptions, read
+      edit(row) { editing = row; setValues(row); vis(); root.querySelector('.ftitle').textContent = 'Editar · ' + (opts.label ? opts.label(row) : row.id); root.querySelector('.fcancel').hidden = false; root.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (opts.onEdit) opts.onEdit(row); },
+      reset, el, refresh: fillOptions, read, vis
     };
   }
 
@@ -530,7 +580,7 @@
     get db() { return DB; },
     cat, catValues, catExtra, catPairs, telaName, telaLabel, colorOptions, parseTela, buildTela, ensureTelaConfig,
     kgTej, rollosTej, importeTej, kgAca, importeAca, acaRecibido, danado, embEnviado,
-    ocHilo, programaAvance, partidas, cadena, acabadoPOsOf,
+    ordenes, pedidos, chainOf, relatedPOs, ocHilo, tejidoRows, ocTejido, ocAcabado, partidas, cadena, tejRemisionado,
     shell, setStatus, msg, boot, options, table, form, statusTag, toCsv, download, confirmDelete, vbars, hbars
   };
 })();

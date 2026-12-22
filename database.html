@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
-<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
-<title>Base de datos | JV International</title>
+<meta name="description" content="Programa de Tela - JV International"/>
+<title>Base de datos | Programa de Tela · JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
 <script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head><body><div class="app"><aside></aside><main>
@@ -22,7 +22,7 @@
 'use strict';
 const {$, num, nf} = AX;
 let T;
-const DATE_COL={oc_hilo:'fecha',recibo_hilo:'fecha',programa:'fecha',rem_tejido:'fecha',rem_acabado:'fecha_recibo',embarque:'fecha_acabado',historial:'fecha'};
+const DATE_COL={ordenes:'fecha',recibo_hilo:'fecha',rem_tejido:'fecha',rem_acabado:'fecha_recibo',embarque:'fecha_acabado',historial:'fecha'};
 function rows(){const t=$('tbl').value,dc=DATE_COL[t],d=$('desde').value,h=$('hasta').value;return AX.db[t].filter(r=>!dc||((!d||(r[dc]||'')>=d)&&(!h||(r[dc]||'').slice(0,10)<=h)));}
 function build(){
   const t=$('tbl').value;
@@ -40,7 +40,7 @@ AX.boot('database.html',()=>{
   $('xlsAll').addEventListener('click',()=>{
     if(!window.XLSX)return AX.msg('No se pudo cargar el exportador de Excel (revisa internet). Usa Exportar CSV por hoja.','error');
     const wb=XLSX.utils.book_new();Object.keys(AX.TABLES).forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(AX.db[t],{header:AX.TABLES[t]}),t));
-    XLSX.writeFile(wb,'Aliltex_BaseDatos_'+AX.today()+'.xlsx');});
+    XLSX.writeFile(wb,'ProgramaTela_BaseDatos_'+AX.today()+'.xlsx');});
   build();
 });
 

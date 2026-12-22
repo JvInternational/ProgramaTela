@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
-<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
-<title>Trazabilidad | JV International</title>
+<meta name="description" content="Programa de Tela - JV International"/>
+<title>Trazabilidad | Programa de Tela · JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
 <script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
 </head><body><div class="app"><aside></aside><main>
-<header><div><h1>Trazabilidad</h1><p>Sigue un pedido o una partida de principio a fin: hilo comprado, recibido, tejido, acabado y embarcado, con la merma de cada paso.</p></div><div class="status" id="status">Conectando…</div></header>
+<header><div><h1>Trazabilidad</h1><p>Sigue una orden de compra o una partida de principio a fin: hilo comprado y recibido, tejido, acabado y embarcado, con la merma de cada paso.</p></div><div class="status" id="status">Conectando…</div></header>
 <div class="msg" id="msg"></div>
 <section class="panel filters">
   <h2>Buscar</h2>
@@ -31,18 +31,19 @@ function byPedido(p){
   p=p.trim().toUpperCase();if(!p)return;
   const s=AX.cadena({pedido:p});
   $('flowWrap').hidden=false;$('flowTitle').textContent='Pedido '+p;
-  const chain=AX.db.programa.filter(x=>[x.pedido_hilo,x.pedido_tejido,x.pedido_acabado].includes(p));
-  $('flowSub').textContent=chain.length?'Cadena: hilo '+(AX.uniq(chain.map(x=>x.pedido_hilo)).join(', ')||'—')+' → tejido '+(AX.uniq(chain.map(x=>x.pedido_tejido)).join(', ')||'—')+' → acabado '+AX.uniq(chain.map(x=>x.pedido_acabado)).join(', '):'Sin programa ligado; se muestran los movimientos con este número.';
+  const rel=AX.relatedPOs(p),chain=AX.ordenes().filter(o=>rel.has(o.pedido)),by=t=>AX.uniq(chain.filter(o=>o.tipo===t).map(o=>o.pedido)).join(', ')||'—';
+  $('flowSub').textContent=chain.length?'Cadena de órdenes: hilo '+by('Hilo')+' → tejido '+by('Tejido')+' → acabado '+by('Acabado'):'Sin órdenes de compra ligadas; se muestran los movimientos con este número.';
   $('flow').innerHTML=step('Hilo ordenado',nf.format(s.kgOrdenado)+' kg',s.oc.length+' partidas de OC')+
     step('Hilo recibido',nf.format(s.kgRecibido)+' kg',s.rec.length+' remisiones · '+(s.kgOrdenado?pct(s.kgRecibido/s.kgOrdenado)+' del ordenado':''))+
-    step('Tejido',nf.format(s.kgTejido)+' kg',s.tej.length+' partidas · programado '+nf.format(s.kgProgramado)+' kg'+(s.kgRecibido&&s.kgTejido?' · '+pct(s.kgTejido/s.kgRecibido)+' del hilo':''))+
-    step('Acabado',nf.format(s.kgAcabado)+' kg',s.aca.length+' partidas · merma '+pct(s.mermaAcabado)+' · dañado '+nf.format(s.kgDanado)+' kg')+
+    step('Tejido',nf.format(s.kgTejido)+' kg',s.tej.length+' partidas · OC tejido '+nf.format(s.kgOcTejido)+' kg · en piso '+nf.format(s.kgTejPiso)+' kg'+(s.kgRecibido&&s.kgTejido?' · '+pct(s.kgTejido/s.kgRecibido)+' del hilo':''))+
+    step('Acabado',nf.format(s.kgAcabado)+' kg','OC acabado '+nf.format(s.kgProgramado)+' kg · '+s.aca.length+' partidas · merma '+pct(s.mermaAcabado)+' · dañado '+nf.format(s.kgDanado)+' kg')+
     step('Embarcado',nf.format(s.kgEmbarcado)+' kg',s.emb.length+' partidas en salidas ('+nf.format(s.kgEmbTotal)+' kg)');
   $('detail').innerHTML=
     mini('Órdenes de hilo',[['Pedido','pedido'],['Proveedor','proveedor'],['Descripción','descripcion'],['Ordenado','kg',1],['Recibido','recibido',1],['Saldo','saldo',1],['Estado','estado',0,r=>statusTag(r.estado)]],s.oc)+
     mini('Recepciones de hilo',[['Fecha','fecha',0,r=>fdate(r.fecha)],['Pedido','pedido'],['Remisión','remision'],['Kg','kg',1]],s.rec)+
-    mini('Programa',[['Ped. acabado','pedido_acabado'],['Tela','tela'],['Color','color'],['Kg','kg',1]],s.prog)+
-    mini('Remisiones de tejido',[['Remisión','remision'],['Pedido','pedido'],['Partida','partida'],['Color','color'],['Kg','x',1,r=>nf.format(AX.kgTej(r))]],s.tej)+
+    mini('Órdenes de tejido',[['Pedido','pedido'],['OC hilo','pedido_hilo'],['Tela','tela'],['Kg','kg',1]],s.octj)+
+    mini('Órdenes de acabado',[['Pedido','pedido'],['OC tejido','pedido_tejido'],['Tela','tela'],['Color','color'],['Kg','kg',1]],s.prog)+
+    mini('Partidas de tejido',[['Remisión','remision'],['Estatus','estatus',0,r=>statusTag(r.estatus)],['Pedido','pedido'],['Partida','partida'],['Color','color'],['Kg','x',1,r=>nf.format(AX.kgTej(r))]],s.tej)+
     mini('Remisiones de acabado',[['Remisión','remision'],['Pedido','pedido'],['Partida','partida'],['Color','color'],['Kg','x',1,r=>nf.format(AX.kgAca(r))],['Estatus','estatus',0,r=>statusTag(r.estatus)],['Calidad','comentarios',0,r=>statusTag(r.comentarios)]],s.aca)+
     mini('Embarques',[['PO','po'],['Partida','partida'],['Color','color'],['Kg','kg',1],['Estatus','estatus',0,r=>statusTag(r.estatus)]],s.emb);
 }
@@ -50,7 +51,7 @@ function byPartida(p){
   p=p.trim();const x=AX.partidas().find(r=>r.partida===p);
   $('flowWrap').hidden=false;$('flowTitle').textContent='Partida '+p;
   if(!x){$('flowSub').textContent='No se encontró la partida.';$('flow').innerHTML='';$('detail').innerHTML='';return;}
-  const prog=AX.db.programa.find(r=>r.pedido_acabado===x.pedido&&AX.colorKey(r.color)===AX.colorKey(x.color));
+  const prog=AX.ordenes('Acabado').find(r=>r.pedido===x.pedido&&AX.colorKey(r.color)===AX.colorKey(x.color))||AX.ordenes('Acabado').find(r=>r.pedido===x.pedido);
   $('flowSub').textContent='Pedido '+x.pedido+' · '+x.color+(prog&&prog.pedido_hilo?' · hilo de la orden '+prog.pedido_hilo:'');
   $('flow').innerHTML=step('Hilo',prog&&prog.pedido_hilo?prog.pedido_hilo:'—','orden de hilo ligada')+
     step('Tejido',x.tejido?nf.format(x.kgTejido)+' kg':'—',x.tejido?'remisión '+esc(x.tejido.remision)+' · '+AX.rollosTej(x.tejido)+' rollos':'sin remisión de tejido')+
@@ -61,7 +62,7 @@ function byPartida(p){
 }
 AX.boot('trazabilidad.html',()=>{
   const d=AX.db;
-  $('qDl').innerHTML=AX.options(AX.uniq(d.oc_hilo.map(o=>o.pedido).concat(d.programa.map(p=>p.pedido_tejido),d.programa.map(p=>p.pedido_acabado),d.embarque.map(e=>e.po))).sort().reverse());
+  $('qDl').innerHTML=AX.options(AX.uniq(AX.ordenes().map(o=>o.pedido).concat(d.embarque.map(e=>e.po))).sort().reverse());
   const ps=AX.partidas();
   $('qpDl').innerHTML=AX.options(ps.map(p=>p.partida).sort().reverse());
   $('go').addEventListener('click',()=>{$('qp').value.trim()?byPartida($('qp').value):byPedido($('q').value);});

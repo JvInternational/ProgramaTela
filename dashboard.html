@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
-<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
-<title>Dashboard | JV International</title>
+<meta name="description" content="Programa de Tela - JV International"/>
+<title>Dashboard | Programa de Tela · JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
 <script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
 </head><body><div class="app"><aside></aside><main>
-<header><div><h1>Dashboard Pedidos de Tela</h1><p>Indicadores de toda la cadena: hilo, tejido, acabado y embarque con Aliltex.</p></div><div class="status" id="status">Conectando…</div></header>
+<header><div><h1>Dashboard Programa de Tela</h1><p>Indicadores de toda la cadena, desde las órdenes de compra: hilo, tejido, acabado y embarque.</p></div><div class="status" id="status">Conectando…</div></header>
 <div class="msg" id="msg"></div>
 <section class="panel filters">
   <h2>Filtros</h2>
@@ -20,8 +20,8 @@
 </section>
 <section class="kpis" id="kpis"></section>
 <section class="charts">
-  <article class="panel chart-card wide"><div class="card-head"><h3>Flujo de kilos por etapa</h3><span>Hilo ordenado → recibido → tejido → acabado → embarcado</span></div><div class="chart" id="cFlujo"></div></article>
-  <article class="panel chart-card"><div class="card-head"><h3>Avance por pedido de acabado</h3><span>Acabado/embarcado vs programado</span></div><div class="chart" id="cAvance"></div></article>
+  <article class="panel chart-card wide"><div class="card-head"><h3>Flujo de kilos por etapa</h3><span>OC hilo → recibido → OC tejido → tejido → OC acabado → acabado → embarcado</span></div><div class="chart" id="cFlujo"></div></article>
+  <article class="panel chart-card"><div class="card-head"><h3>Avance por orden de acabado</h3><span>Acabado/embarcado vs ordenado</span></div><div class="chart" id="cAvance"></div></article>
   <article class="panel chart-card"><div class="card-head"><h3>Órdenes de hilo</h3><span>Recibido vs ordenado</span></div><div class="chart" id="cHilo"></div></article>
   <article class="panel chart-card"><div class="card-head"><h3>Recepción de hilo por mes</h3><span>kg</span></div><div class="chart" id="cMes"></div></article>
   <article class="panel chart-card"><div class="card-head"><h3>Costo por etapa</h3><span>MXN</span></div><div class="chart" id="cCosto"></div></article>
@@ -36,30 +36,31 @@ let PT;
 const F=()=>({pedido:$('fPedido').value,tela:$('fTela').value,color:$('fColor').value,desde:$('fDesde').value,hasta:$('fHasta').value});
 function fillFilters(){
   const d=AX.db;
-  const peds=AX.uniq(d.oc_hilo.map(o=>o.pedido).concat(d.programa.map(p=>p.pedido_tejido),d.programa.map(p=>p.pedido_acabado),d.embarque.map(e=>e.po))).sort().reverse();
+  const peds=AX.uniq(AX.ordenes().map(o=>o.pedido).concat(d.embarque.map(e=>e.po))).sort().reverse();
   $('fPedido').innerHTML=AX.options(peds,'','Todos');
-  const cols=AX.uniq(d.programa.map(p=>p.color).concat(d.rem_acabado.map(r=>r.color)).map(c=>c.split(/\s+\d/)[0].trim())).sort();
+  const cols=AX.uniq(AX.ordenes('Acabado').map(p=>p.color).concat(d.rem_acabado.map(r=>r.color)).map(c=>c.split(/\s+\d/)[0].trim())).sort();
   $('fColor').innerHTML=AX.options(cols,'','Todos');
-  $('fTela').innerHTML=AX.options(AX.uniq(d.programa.map(p=>p.tela)).sort().map(t=>[t,AX.telaLabel(t)]),'','Todas');
+  $('fTela').innerHTML=AX.options(AX.uniq(AX.ordenes().map(p=>p.tela).filter(Boolean)).sort().map(t=>[t,AX.telaLabel(t)]),'','Todas');
 }
+function posOf(f){let pos=AX.relatedPOs(f.pedido);if(f.tela){const t=new Set(AX.ordenes().filter(o=>o.tela===f.tela).flatMap(o=>[o.pedido,o.pedido_tejido,o.pedido_hilo]).filter(Boolean));pos=pos?new Set([...pos].filter(x=>t.has(x))):t;}return pos;}
 function render(){
   const s=AX.cadena(F());
   const k=[
     ['Hilo ordenado',nf.format(s.kgOrdenado),'kg en '+AX.uniq(s.oc.map(o=>o.pedido)).length+' órdenes'],
     ['Hilo recibido',nf.format(s.kgRecibido),pct(s.kgOrdenado?s.kgRecibido/s.kgOrdenado:NaN)+' · pendiente '+nf0.format(s.pendienteHilo)+' kg'],
-    ['Tela tejida',nf.format(s.kgTejido),s.tej.length+' partidas de tejido'],
+    ['Tela tejida',nf.format(s.kgTejido),s.tej.length+' partidas · '+nf0.format(s.kgTejPiso)+' kg en piso'],
     ['Acabado recibido',nf.format(s.kgAcabado),'merma acabado '+pct(s.mermaAcabado)+' ('+s.partidasComparadas+' part.)'],
     ['Embarcado',nf.format(s.kgEmbarcado),'de '+nf0.format(s.kgEmbTotal)+' kg en salidas'],
     ['Dañado',nf.format(s.kgDanado),'kg con barrado total']
   ];
   $('kpis').innerHTML=k.map(([l,v,sub],i)=>'<div class="kpi'+(i===5&&s.kgDanado>0?' bad':'')+'"><div class="label">'+l+'</div><div class="value">'+v+'</div><div class="sub">'+esc(sub)+'</div></div>').join('');
   AX.vbars($('cFlujo'),[
-    {label:'Hilo ordenado',value:s.kgOrdenado,cls:'b2'},{label:'Hilo recibido',value:s.kgRecibido},{label:'Programado',value:s.kgProgramado,cls:'b2'},
-    {label:'Tejido',value:s.kgTejido},{label:'Enviado a acabado',value:s.kgAcabadoEnv,cls:'b2'},{label:'Acabado recibido',value:s.kgAcabado},{label:'Dañado',value:s.kgDanado,cls:'b3'},{label:'Embarcado',value:s.kgEmbarcado}
+    {label:'Hilo ordenado',value:s.kgOrdenado,cls:'b2'},{label:'Hilo recibido',value:s.kgRecibido},{label:'OC tejido',value:s.kgOcTejido,cls:'b2'},
+    {label:'Tejido',value:s.kgTejido},{label:'OC acabado',value:s.kgProgramado,cls:'b2'},{label:'Enviado a acabado',value:s.kgAcabadoEnv,cls:'b2'},{label:'Acabado recibido',value:s.kgAcabado},{label:'Dañado',value:s.kgDanado,cls:'b3'},{label:'Embarcado',value:s.kgEmbarcado}
   ].map(d=>Object.assign(d,{txt:nf0.format(d.value)})),'kg');
   // avance por pedido
-  let pos=AX.acabadoPOsOf(F().pedido);if(F().tela){const t=new Set(AX.db.programa.filter(p=>p.tela===F().tela).map(p=>p.pedido_acabado));pos=pos?new Set([...pos].filter(x=>t.has(x))):t;}const ck=F().color?AX.colorKey(F().color):'';
-  const av={};AX.programaAvance().filter(r=>(!pos||pos.has(r.pedido_acabado))&&(!ck||AX.colorKey(r.color)===ck)).forEach(r=>{const o=av[r.pedido_acabado]=av[r.pedido_acabado]||{kg:0,hecho:0};o.kg+=num(r.kg);o.hecho+=Math.max(r.kgAcabado,r.kgEmb);});
+  const pos=posOf(F());const ck=F().color?AX.colorKey(F().color):'';
+  const av={};AX.ocAcabado().filter(r=>(!pos||pos.has(r.pedido))&&(!ck||AX.colorKey(r.color)===ck)).forEach(r=>{const o=av[r.pedido]=av[r.pedido]||{kg:0,hecho:0};o.kg+=num(r.kg);o.hecho+=Math.max(r.kgAcabado,r.kgEmb);});
   AX.hbars($('cAvance'),Object.entries(av).sort((a,b)=>b[0].localeCompare(a[0])).map(([p,o])=>({label:p,value:o.hecho,max:o.kg,txt:pct(o.kg?o.hecho/o.kg:0),title:p+': '+nf.format(o.hecho)+' de '+nf.format(o.kg)+' kg',cls:o.hecho/o.kg<0.5?'warn':''})));
   AX.hbars($('cHilo'),s.oc.map(o=>({label:o.pedido+' · '+o.descripcion,value:o.recibido,max:Math.max(num(o.kg),o.recibido),txt:pct(o.avance),title:o.estado+': '+nf.format(o.recibido)+' / '+nf.format(o.kg)+' kg',cls:o.saldo<0?'warn':''})));
   const m={};s.rec.forEach(r=>{const k=(r.fecha||'sin fecha').slice(0,7);m[k]=(m[k]||0)+num(r.kg);});
@@ -73,9 +74,9 @@ function render(){
 }
 AX.boot('dashboard.html',()=>{
   fillFilters();
-  PT=AX.table({mount:'pendWrap',title:'Pendientes por pedido y color',sub:'Colores del programa que aún no se terminan.',csv:'pendientes',totals:['kg','kgTejido','kgAcabado','kgEmb','pendiente'],sort:'pendiente',dir:-1,
-    rows:()=>{const f=F(),ck=f.color?AX.colorKey(f.color):'';let pos=AX.acabadoPOsOf(f.pedido);if(f.tela){const t=new Set(AX.db.programa.filter(p=>p.tela===f.tela).map(p=>p.pedido_acabado));pos=pos?new Set([...pos].filter(x=>t.has(x))):t;}const _ck=f.color?AX.colorKey(f.color):'';return AX.programaAvance().filter(r=>r.pendiente>0&&(!pos||pos.has(r.pedido_acabado))&&(!ck||AX.colorKey(r.color)===ck));},
-    cols:[{k:'pedido_hilo',l:'Ped. hilo'},{k:'pedido_acabado',l:'Ped. acabado'},{k:'tela',l:'Tela',f:r=>AX.telaLabel(r.tela)},{k:'color',l:'Color'},{k:'kg',l:'Programado',num:1,fmt:'kg'},{k:'kgTejido',l:'Tejido',num:1,fmt:'kg'},{k:'kgAcabado',l:'Acabado',num:1,fmt:'kg'},{k:'kgEmb',l:'Embarcado',num:1,fmt:'kg'},{k:'pendiente',l:'Pendiente',num:1,fmt:'kg'},{k:'estado',l:'Estado',html:r=>AX.statusTag(r.estado)}]});
+  PT=AX.table({mount:'pendWrap',title:'Pendientes por pedido y color',sub:'Colores de las órdenes de acabado abiertas que aún no se terminan.',csv:'pendientes',totals:['kg','kgTejido','kgAcabado','kgEmb','pendiente'],sort:'pendiente',dir:-1,
+    rows:()=>{const f=F(),ck=f.color?AX.colorKey(f.color):'';const pos=posOf(f);return AX.ocAcabado().filter(r=>r.pendiente>0&&!/cerrad|cancel/i.test(r.estatus)&&(!pos||pos.has(r.pedido))&&(!ck||AX.colorKey(r.color)===ck));},
+    cols:[{k:'pedido_hilo',l:'OC hilo'},{k:'pedido_tejido',l:'OC tejido'},{k:'pedido',l:'OC acabado'},{k:'tela',l:'Tela',f:r=>AX.telaLabel(r.tela)},{k:'color',l:'Color'},{k:'kg',l:'Ordenado',num:1,fmt:'kg'},{k:'kgTejido',l:'Tejido',num:1,fmt:'kg'},{k:'kgAcabado',l:'Acabado',num:1,fmt:'kg'},{k:'kgEmb',l:'Embarcado',num:1,fmt:'kg'},{k:'pendiente',l:'Pendiente',num:1,fmt:'kg'},{k:'estado',l:'Estado',html:r=>AX.statusTag(r.estado)}]});
   $('fApply').addEventListener('click',render);
   $('fClear').addEventListener('click',()=>{['fPedido','fTela','fColor','fDesde','fHasta'].forEach(id=>$(id).value='');render();});
   ['fPedido','fTela','fColor'].forEach(id=>$(id).addEventListener('change',render));

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
-<meta name="description" content="Pedidos de Tela Aliltex - JV International"/>
-<title>Administración | JV International</title>
+<meta name="description" content="Programa de Tela - JV International"/>
+<title>Administración | Programa de Tela · JV International</title>
 <link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
 <script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head><body><div class="app"><aside></aside><main>
@@ -53,7 +53,7 @@
     <p class="hint">En Drive, el script guarda una copia diaria de la hoja en la carpeta <b>Respaldos</b> (se conservan las últimas 60). Aquí puedes descargar o restaurar un respaldo manual.</p>
     <div class="actions" style="justify-content:flex-start"><button class="primary" id="bkJson" type="button">Descargar respaldo (JSON)</button><button class="export" id="bkXls" type="button">Descargar respaldo (Excel)</button><button class="light" id="bkNow" type="button">Respaldar ahora en Drive</button></div>
     <h2 style="margin-top:18px">Restaurar</h2>
-    <p class="hint">Carga un respaldo .json o .xlsx (con hojas oc_hilo, recibo_hilo, programa, rem_tejido, rem_acabado, embarque, catalogos). <b>Reemplaza toda la información actual.</b></p>
+    <p class="hint">Carga un respaldo .json o .xlsx (con hojas ordenes, recibo_hilo, rem_tejido, rem_acabado, embarque, catalogos). <b>Reemplaza toda la información actual.</b></p>
     <div class="row"><input id="rsFile" type="file" accept=".json,.xlsx" style="max-width:360px"/><button class="danger" id="rsGo" type="button">Restaurar respaldo</button></div>
     <h2 style="margin-top:18px">Datos de ejemplo (modo local)</h2>
     <div class="row"><button class="light" id="seedReset" type="button">Volver a cargar los datos de los Excel</button><button class="danger" id="wipe" type="button">Empezar con base vacía</button></div>
@@ -113,8 +113,8 @@ AX.boot('admin.html',()=>{
     local=local||window.ALILTEX_SEED;
     if(!confirm('Se reemplazará el contenido de la hoja de Google con '+Object.keys(AX.TABLES).reduce((s,k)=>s+(local[k]||[]).length,0)+' registros locales. ¿Continuar?'))return;
     try{await AX.restore(local);AX.msg('Datos subidos a Google Drive.','success','dmsg');}catch(e){AX.msg(e.message,'error','dmsg');}});
-  $('bkJson').addEventListener('click',()=>AX.download('Aliltex_respaldo_'+AX.today()+'.json',JSON.stringify(AX.db,null,1),'application/json'));
-  $('bkXls').addEventListener('click',()=>{if(!window.XLSX)return AX.msg('No se pudo cargar el exportador de Excel.','error');const wb=XLSX.utils.book_new();Object.keys(AX.TABLES).forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(AX.db[t],{header:AX.TABLES[t]}),t));XLSX.writeFile(wb,'Aliltex_respaldo_'+AX.today()+'.xlsx');});
+  $('bkJson').addEventListener('click',()=>AX.download('ProgramaTela_respaldo_'+AX.today()+'.json',JSON.stringify(AX.db,null,1),'application/json'));
+  $('bkXls').addEventListener('click',()=>{if(!window.XLSX)return AX.msg('No se pudo cargar el exportador de Excel.','error');const wb=XLSX.utils.book_new();Object.keys(AX.TABLES).forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(AX.db[t],{header:AX.TABLES[t]}),t));XLSX.writeFile(wb,'ProgramaTela_respaldo_'+AX.today()+'.xlsx');});
   $('bkNow').addEventListener('click',async()=>{if(!AX.isRemote())return AX.msg('Disponible solo conectado a Drive.','error');try{const d=await AX.api('backup',{});AX.msg('Respaldo creado en Drive: '+(d.name||''),'success');}catch(e){AX.msg(e.message,'error');}});
   $('rsGo').addEventListener('click',async()=>{const f=$('rsFile').files[0];if(!f)return AX.msg('Elige un archivo.','error');
     try{const db=await readBackup(f);const n=Object.keys(AX.TABLES).reduce((s,k)=>s+(db[k]||[]).length,0);if(!n)throw Error('El archivo no trae hojas reconocibles.');

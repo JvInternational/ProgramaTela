@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
+<meta name="description" content="Programa de Tela - JV International"/>
+<title>Órdenes de compra | Programa de Tela · JV International</title>
+<link rel="stylesheet" href="aliltex.css"/><link rel="stylesheet" href="jv-pro.css"/>
+<script src="config.js"></script><script src="config-tela.js"></script><script src="seed.js"></script><script src="aliltex.js?v=1"></script>
+</head><body><div class="app"><aside></aside><main>
+<header><div><h1>Órdenes de compra</h1><p>Primer paso del programa: carga las órdenes de hilo, tejido y acabado y lígalas entre sí. Cada recepción, remisión y embarque se cuelga de estas órdenes.</p></div><div class="status" id="status">Conectando…</div></header>
+<div class="msg" id="msg"></div>
+<div class="tabs" id="tabs"><button class="on" data-t="" type="button">Todas</button><button data-t="Hilo" type="button">Hilo</button><button data-t="Tejido" type="button">Tejido</button><button data-t="Acabado" type="button">Acabado</button></div>
+<section class="kpis" id="kpis"></section>
+<section id="oForm"></section>
+<section class="panel" id="oTable"></section>
+<section class="panel" id="cTable"></section></main></div>
+<script>
+'use strict';
+const {$, num, nf, money, today, statusTag, esc} = AX;
+let F, T, C, TAB = '', EDIT = false;
+const LINES = 8;
+function linesHtml(){
+  let h='<div id="linesBox" style="margin-top:14px"><label>COLORES DE LA ORDEN DE ACABADO (para dar de alta varios colores a la vez)</label><div class="wrap" style="max-height:none"><table class="lines"><thead><tr><th>COLOR</th><th class="num">KG</th><th class="num">TARIFA $/KG</th></tr></thead><tbody>';
+  for(let i=0;i<LINES;i++)h+='<tr><td><input id="lc'+i+'" list="lcDl" placeholder="Color"/></td><td><input id="lk'+i+'" type="number" step="any" min="0" placeholder="kg"/></td><td><input id="lt'+i+'" type="number" step="any" min="0" placeholder="$/kg"/></td></tr>';
+  return h+'</tbody></table></div><datalist id="lcDl"></datalist><div class="hint">Al editar una línea existente se usan solo Color, Kg y Costo de arriba.</div></div>';
+}
+function progMap(){const m={};AX.ocHilo().forEach(o=>m[o.id]={av:o.avance,hecho:o.recibido,est:o.estado});AX.ocTejido().forEach(o=>m[o.id]={av:o.avance,hecho:o.kgTejido,est:o.estado});AX.ocAcabado().forEach(o=>m[o.id]={av:o.avance,hecho:Math.max(o.kgAcabado,o.kgEmb),est:o.estado});return m;}
+function kpis(){
+  const k=t=>AX.ordenes(t).reduce((s,o)=>s+num(o.kg),0),n=t=>AX.pedidos(t).length;
+  const sinLiga=AX.ordenes('Acabado').filter(o=>!o.pedido_tejido&&!/hist/i.test(o.notas)).length+AX.ordenes('Tejido').filter(o=>!o.pedido_hilo).length;
+  $('kpis').innerHTML=[['OC de hilo',nf.format(k('Hilo')),n('Hilo')+' órdenes · kg'],['OC de tejido',nf.format(k('Tejido')),n('Tejido')+' órdenes · kg'],['OC de acabado',nf.format(k('Acabado')),n('Acabado')+' órdenes · kg'],['Colores en acabado',AX.ordenes('Acabado').length,'líneas de color'],['Costo hilo ordenado',money.format(AX.ordenes('Hilo').reduce((s,o)=>s+num(o.kg)*num(o.costo),0)),'MXN'],['Sin ligar',sinLiga,'líneas sin orden anterior']]
+   .map(([l,v,s],i)=>'<div class="kpi'+(i===5&&sinLiga?' warn':'')+'"><div class="label">'+l+'</div><div class="value">'+v+'</div><div class="sub">'+s+'</div></div>').join('');
+}
+function tab(t){TAB=t;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));if(t&&!EDIT){F.el('tipo').value=t;F.el('proveedor').value=t==='Hilo'?'':'Aliltex';F.vis();}T.render();}
+function refresh(){kpis();T.render();C.render();F.refresh();$('lcDl').innerHTML=AX.options(AX.colorOptions());}
+function nextPartida(tipo,ped){return AX.db.ordenes.filter(o=>o.tipo===tipo&&o.pedido===ped).reduce((m,o)=>Math.max(m,num(o.partida)),0)+1;}
+AX.boot('ordenes.html',()=>{
+  const notHilo=r=>r.tipo&&r.tipo!=='Hilo';
+  F=AX.form({mount:'oForm',table:'ordenes',title:'Nueva orden de compra',label:r=>r.tipo+' '+r.pedido+' · partida '+r.partida,extra:linesHtml(),
+    fields:[{k:'tipo',l:'Tipo de orden',t:'select',req:1,blank:false,opts:['Hilo','Tejido','Acabado'],onChange:(v,el)=>{el('proveedor').value=v==='Hilo'?'':'Aliltex';}},
+      {k:'pedido',l:'Pedido (OC)',req:1,ph:'Ej. P01776'},{k:'fecha',l:'Fecha',t:'date'},{k:'proveedor',l:'Proveedor',req:1,list:()=>AX.uniq(AX.catValues('Proveedor hilo').concat(AX.cat('Proveedor').map(c=>c.extra)))},
+      {k:'pedido_hilo',l:'Orden de hilo ligada',t:'select',blank:'Sin orden de hilo',show:notHilo,opts:()=>AX.pedidos('Hilo').map(p=>[p,p+' · '+((AX.ordenes('Hilo').find(o=>o.pedido===p)||{}).descripcion||'')])},
+      {k:'pedido_tejido',l:'Orden de tejido ligada',t:'select',blank:'Sin orden de tejido',show:r=>r.tipo==='Acabado',opts:()=>AX.pedidos('Tejido').map(p=>[p,p+' · '+AX.uniq(AX.ordenes('Tejido').filter(o=>o.pedido===p).map(o=>o.tela)).join(', ')]),
+        onChange:(v,el)=>{const t=AX.ordenes('Tejido').filter(o=>o.pedido===v);if(t.length){if(!el('pedido_hilo').value)el('pedido_hilo').value=t[0].pedido_hilo;if(!el('tela').value)el('tela').value=t[0].tela;}}},
+      {k:'tela',l:'Tela',t:'select',span:2,blank:'Selecciona la tela…',show:notHilo,opts:()=>AX.catPairs('Tela')},
+      {k:'descripcion',l:'Descripción del hilo',span:2,show:r=>r.tipo==='Hilo',list:()=>AX.uniq(AX.catValues('Hilo').concat(AX.ordenes('Hilo').map(o=>o.descripcion)))},
+      {k:'color',l:'Color',show:r=>r.tipo==='Acabado',list:()=>AX.colorOptions()},
+      {k:'kg',l:'Cantidad (kg)',t:'number'},{k:'costo',l:'Costo / tarifa ($/kg)',t:'number'},{k:'partida',l:'Partida',t:'number',hint:'Se asigna sola si la dejas vacía'},
+      {k:'estatus',l:'Estatus',t:'select',blank:false,opts:['Abierta','Cerrada','Cancelada']},{k:'notas',l:'Notas',span:2}],
+    defaults:()=>({tipo:TAB||'Hilo',fecha:today(),estatus:'Abierta',proveedor:(TAB||'Hilo')==='Hilo'?'':'Aliltex'}),
+    onVis:r=>{$('linesBox').style.display=r.tipo==='Acabado'&&!EDIT?'':'none';},
+    onEdit:()=>{EDIT=true;F.vis();},
+    onReset:()=>{EDIT=false;setTimeout(()=>F&&F.vis());for(let i=0;i<LINES;i++){$('lc'+i).value='';$('lk'+i).value='';$('lt'+i).value='';}},
+    before:(r,ed)=>{
+      r.pedido=r.pedido.toUpperCase();
+      if(ed){if(!num(r.kg))throw Error('Captura los kilos.');return r;}
+      if(r.tipo!=='Hilo'&&!r.tela)throw Error('Selecciona la tela.');
+      if(r.tipo==='Hilo'&&!r.descripcion)throw Error('Captura la descripción del hilo.');
+      let p=num(r.partida)||nextPartida(r.tipo,r.pedido);
+      if(r.tipo!=='Acabado'){if(!num(r.kg))throw Error('Captura los kilos.');if(AX.db.ordenes.some(o=>o.tipo===r.tipo&&o.pedido===r.pedido&&num(o.partida)===p))throw Error('Ya existe la partida '+p+' de '+r.pedido+'.');r.partida=p;return r;}
+      const rows=[];if(r.color&&num(r.kg))rows.push(Object.assign({},r));
+      for(let i=0;i<LINES;i++){const c=$('lc'+i).value.trim(),k=num($('lk'+i).value);if(c&&k)rows.push(Object.assign({},r,{color:c,kg:k,costo:$('lt'+i).value||r.costo}));}
+      if(!rows.length)throw Error('Agrega al menos un color con kilos.');
+      rows.forEach(x=>{x.partida=p++;});
+      const dup=rows.find(x=>AX.ordenes('Acabado').some(o=>o.pedido===x.pedido&&AX.colorKey(o.color)===AX.colorKey(x.color)));
+      if(dup&&!confirm('El color '+dup.color+' ya está en la orden '+dup.pedido+'. ¿Agregar de todos modos?'))throw Error('Cancelado.');
+      return rows;},
+    after:refresh});
+  T=AX.table({mount:'oTable',title:'Órdenes de compra',sub:'Avance: hilo = recibido; tejido = kg tejidos; acabado = kg acabados o embarcados.',csv:'ordenes_compra',totals:['kg','hecho'],sort:'pedido',dir:-1,pageSize:200,
+    rows:()=>{const m=progMap();return AX.ordenes(TAB).map(o=>Object.assign({},o,{hecho:(m[o.id]||{}).hecho||0,avance:(m[o.id]||{}).av||0,estado:(m[o.id]||{}).est||''}));},
+    cols:[{k:'tipo',l:'Tipo',html:r=>'<span class="tag '+(r.tipo==='Hilo'?'gray':r.tipo==='Tejido'?'blue':'')+'">'+esc(r.tipo)+'</span>'},{k:'pedido',l:'Pedido'},{k:'partida',l:'Part.'},{k:'fecha',l:'Fecha',fmt:'date'},{k:'proveedor',l:'Proveedor'},{k:'pedido_hilo',l:'OC hilo'},{k:'pedido_tejido',l:'OC tejido'},
+      {k:'tela',l:'Tela / hilo',html:r=>r.tipo==='Hilo'?esc(r.descripcion):'<span title="'+esc(AX.telaName(r.tela))+'">'+esc(r.tela)+'</span>'},{k:'color',l:'Color'},{k:'kg',l:'Kg',num:1,fmt:'kg'},{k:'costo',l:'Costo $/kg',num:1,fmt:'money'},{k:'hecho',l:'Avance kg',num:1,fmt:'kg'},
+      {k:'avance',l:'Avance',num:1,html:r=>'<div class="htrack" style="width:70px;display:inline-block;vertical-align:middle"><div class="hfill" style="width:'+Math.min(100,r.avance*100)+'%"></div></div> '+AX.pct(r.avance)},{k:'estado',l:'Estado',html:r=>statusTag(/cancel/i.test(r.estatus)?'Cancelada':r.estado)}],
+    onEdit:r=>F.edit(AX.db.ordenes.find(x=>x.id===r.id)),
+    onDelete:r=>{const used=r.tipo==='Hilo'?AX.db.recibo_hilo.some(x=>x.pedido===r.pedido):AX.db.ordenes.some(o=>o.pedido_hilo===r.pedido||o.pedido_tejido===r.pedido)&&AX.db.ordenes.filter(o=>o.pedido===r.pedido&&o.tipo===r.tipo).length===1;
+      if(used&&!confirm('Esta orden tiene movimientos u órdenes ligadas. ¿Borrar de todos modos?'))return;AX.confirmDelete('ordenes',r,r.tipo+' '+r.pedido+' partida '+r.partida,refresh);}});
+  C=AX.table({mount:'cTable',title:'Cadenas de órdenes',sub:'Cada orden de acabado con sus órdenes de tejido e hilo ligadas.',csv:'cadenas_ordenes',totals:['kg','kgTej','kgHilo','hecho'],sort:'pedido',dir:-1,
+    rows:()=>{const av=AX.ocAcabado();return AX.pedidos('Acabado').map(p=>{const ls=av.filter(o=>o.pedido===p);const tj=AX.uniq(ls.map(o=>o.pedido_tejido)),hl=AX.uniq(ls.map(o=>o.pedido_hilo));
+      const kg=ls.reduce((s,o)=>s+num(o.kg),0),hecho=ls.reduce((s,o)=>s+Math.max(o.kgAcabado,o.kgEmb),0);
+      return {id:p,pedido:p,pedido_tejido:tj.join(', '),pedido_hilo:hl.join(', '),tela:AX.uniq(ls.map(o=>o.tela)).join(', '),colores:ls.map(o=>o.color).join(', '),kg,
+        kgTej:AX.ordenes('Tejido').filter(o=>tj.includes(o.pedido)&&(!hl.length||hl.includes(o.pedido_hilo))).reduce((s,o)=>s+num(o.kg),0),kgHilo:AX.ordenes('Hilo').filter(o=>hl.includes(o.pedido)).reduce((s,o)=>s+num(o.kg),0),hecho,avance:kg?hecho/kg:0};});},
+    cols:[{k:'pedido_hilo',l:'OC hilo'},{k:'kgHilo',l:'Kg hilo',num:1,fmt:'kg'},{k:'pedido_tejido',l:'OC tejido'},{k:'kgTej',l:'Kg tejido',num:1,fmt:'kg'},{k:'pedido',l:'OC acabado'},{k:'tela',l:'Tela'},{k:'colores',l:'Colores'},{k:'kg',l:'Kg acabado',num:1,fmt:'kg'},{k:'hecho',l:'Terminado',num:1,fmt:'kg'},{k:'avance',l:'Avance',num:1,fmt:'pct'}],
+    actions:()=>'<button class="light small" data-a="traz" type="button">Trazabilidad</button>',onAction:(a,r)=>{location.href='trazabilidad.html?pedido='+encodeURIComponent(r.pedido);}});
+  document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>tab(b.dataset.t)));
+  refresh();
+});
+
+</script></body></html>
