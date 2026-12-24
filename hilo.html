@@ -26,21 +26,22 @@ function addDays(d,n){const x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);r
 AX.boot('hilo.html',()=>{
   ocT=AX.table({mount:'ocTable',title:'Saldo de órdenes de hilo',sub:'Saldo = recibido − ordenado. Las órdenes se dan de alta en Órdenes de compra.',csv:'saldo_hilo',totals:['kg','recibido','saldo','costo_total'],
     rows:()=>AX.ocHilo(),
-    cols:[{k:'pedido',l:'Pedido'},{k:'proveedor',l:'Proveedor'},{k:'partida',l:'Part.'},{k:'descripcion',l:'Descripción'},{k:'kg',l:'Ordenado kg',num:1,fmt:'kg'},{k:'recibido',l:'Recibido kg',num:1,fmt:'kg'},{k:'saldo',l:'Saldo kg',num:1,fmt:'kg',html:(r)=>'<b style="color:'+(r.saldo<0?'#b45309':r.saldo>0?'#b42318':'#08776b')+'">'+nf.format(r.saldo)+'</b>'},
+    cols:[{k:'pedido',l:'Pedido'},{k:'proveedor',l:'Proveedor'},{k:'descripcion',l:'Hilo'},{k:'kg',l:'Ordenado kg',num:1,fmt:'kg'},{k:'recibido',l:'Recibido kg',num:1,fmt:'kg'},{k:'saldo',l:'Saldo kg',num:1,fmt:'kg',html:(r)=>'<b style="color:'+(r.saldo<0?'#b45309':r.saldo>0?'#b42318':'#08776b')+'">'+nf.format(r.saldo)+'</b>'},
       {k:'avance',l:'Avance',num:1,fmt:'pct'},{k:'recepciones',l:'Remisiones',num:1},{k:'costo',l:'Costo unit.',num:1,fmt:'money'},{k:'costo_total',l:'Costo total',num:1,fmt:'money'},{k:'estado',l:'Estado',html:r=>statusTag(r.estado)}],
     actions:r=>'<button class="primary small" data-a="rec" type="button">Recibir</button>',
-    onAction:(a,r)=>{if(a==='rec'){recF.reset();recF.el('pedido').value=r.pedido;recF.el('partida').value=r.partida;recF.el('costo').value=r.costo;recF.el('remision').focus();$('recForm').scrollIntoView({behavior:'smooth'});}}});
+    onAction:(a,r)=>{if(a==='rec'){recF.reset();recF.el('pedido').value=r.pedido;recF.refresh();recF.el('partida').value=String(r.partida||1);recF.el('costo').value=r.costo;recF.el('remision').focus();$('recForm').scrollIntoView({behavior:'smooth'});}}});
   recF=AX.form({mount:'recForm',table:'recibo_hilo',title:'Nueva recepción de hilo (remisión del proveedor)',label:r=>'remisión '+r.remision,
     fields:[{k:'fecha',l:'Fecha de recepción',t:'date',req:1,onChange:(v,el)=>{if(v)el('fecha_pago').value=addDays(v,30);}},{k:'pedido',l:'Orden de hilo',t:'select',req:1,opts:()=>AX.pedidos('Hilo').map(p=>[p,p+' · '+((AX.ordenes('Hilo').find(o=>o.pedido===p)||{}).proveedor||'')]),
-        onChange:(v,el)=>{const o=AX.ordenes('Hilo').find(x=>x.pedido===v);if(o){el('partida').value=o.partida||1;el('costo').value=o.costo;}}},
-      {k:'partida',l:'Partida',t:'number'},{k:'remision',l:'Remisión',req:1,ph:'No. de remisión del proveedor'},
+        onChange:(v,el)=>{recF.refresh();const ls=AX.ordenes('Hilo').filter(x=>x.pedido===v);if(ls.length){el('partida').value=String(ls[0].partida||1);el('costo').value=ls[0].costo;}}},
+      {k:'partida',l:'Hilo de la orden',t:'select',blank:false,opts:()=>{const p=recF?recF.el('pedido').value:'';const ls=AX.ordenes('Hilo').filter(x=>x.pedido===p);return ls.length?ls.map(o=>[String(o.partida||1),o.descripcion+' · '+nf.format(num(o.kg))+' kg']):[['1','—']];},
+        onChange:(v,el)=>{const o=AX.ordenes('Hilo').find(x=>x.pedido===el('pedido').value&&String(x.partida||1)===v);if(o)el('costo').value=o.costo;}},{k:'remision',l:'Remisión',req:1,ph:'No. de remisión del proveedor'},
       {k:'kg',l:'Cantidad recibida (kg)',t:'number',req:1},{k:'costo',l:'Costo unitario',t:'number'},{k:'fecha_pago',l:'Fecha de pago',t:'date',hint:'Se propone a 30 días'},{k:'notas',l:'Notas'}],
     defaults:()=>({fecha:today(),fecha_pago:addDays(today(),30),partida:1}),
     before:(r,ed)=>{if(!ed&&AX.db.recibo_hilo.some(x=>x.remision===r.remision&&x.pedido===r.pedido))throw Error('La remisión '+r.remision+' ya está capturada para '+r.pedido+'.');return r;},
     after:refresh});
   recT=AX.table({mount:'recTable',title:'Bitácora de recepciones',sub:'Cada remisión de hilo recibida.',csv:'recepciones_hilo',totals:['kg','total'],sort:'fecha',dir:-1,
     rows:()=>AX.db.recibo_hilo.map(r=>{const o=AX.ordenes('Hilo').find(x=>x.pedido===r.pedido&&String(x.partida)===String(r.partida))||{};return Object.assign({},r,{proveedor:o.proveedor||'',descripcion:o.descripcion||'',total:num(r.kg)*num(r.costo)});}),
-    cols:[{k:'fecha',l:'Fecha',fmt:'date'},{k:'pedido',l:'Pedido'},{k:'proveedor',l:'Proveedor'},{k:'partida',l:'Part.'},{k:'descripcion',l:'Descripción'},{k:'remision',l:'Remisión'},{k:'kg',l:'Kg recibidos',num:1,fmt:'kg'},{k:'costo',l:'Costo unit.',num:1,fmt:'money'},{k:'total',l:'Costo total',num:1,fmt:'money'},{k:'fecha_pago',l:'Fecha de pago',fmt:'date'},{k:'notas',l:'Notas'}],
+    cols:[{k:'fecha',l:'Fecha',fmt:'date'},{k:'pedido',l:'Pedido'},{k:'proveedor',l:'Proveedor'},{k:'descripcion',l:'Hilo'},{k:'remision',l:'Remisión'},{k:'kg',l:'Kg recibidos',num:1,fmt:'kg'},{k:'costo',l:'Costo unit.',num:1,fmt:'money'},{k:'total',l:'Costo total',num:1,fmt:'money'},{k:'fecha_pago',l:'Fecha de pago',fmt:'date'},{k:'notas',l:'Notas'}],
     onEdit:r=>recF.edit(AX.db.recibo_hilo.find(x=>x.id===r.id)),
     onDelete:r=>AX.confirmDelete('recibo_hilo',r,'la remisión '+r.remision,refresh)});
   kpis();

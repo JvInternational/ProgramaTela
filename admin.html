@@ -105,7 +105,7 @@ AX.boot('admin.html',()=>{
   fillB();
   const c=AX.cfg();$('apiUrl').value=c.API_URL;$('usuario').value=c.usuario;modeBox();
   $('saveCfg').addEventListener('click',()=>{const u=$('apiUrl').value.trim();if(u&&!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(u))return AX.msg('La URL debe ser de Apps Script y terminar en /exec.','error','dmsg');AX.setCfg({API_URL:u,usuario:$('usuario').value.trim()});modeBox();AX.msg('Conexión guardada. Recarga las páginas para usarla.','success','dmsg');});
-  $('test').addEventListener('click',async()=>{try{AX.setCfg({API_URL:$('apiUrl').value.trim()});const d=await AX.api('ping');AX.msg('Conexión correcta · hoja: '+(d.sheet||'')+(d.url?' · '+d.url:''),'success','dmsg');}catch(e){AX.msg('No conecta: '+e.message,'error','dmsg');}modeBox();});
+  $('test').addEventListener('click',async()=>{try{AX.setCfg({API_URL:$('apiUrl').value.trim()});const d=await AX.api('ping');if(String(d.version||'')<AX.CODE_VERSION)AX.msg('Conecta, pero el Code.gs de la hoja '+(d.sheet||'')+' es de una versión anterior'+(d.version?' ('+d.version+')':'')+'. Pega el Code.gs nuevo, ejecuta setup y publica una nueva versión.','error','dmsg');else AX.msg('Conexión correcta · hoja: '+(d.sheet||'')+(d.url?' · '+d.url:''),'success','dmsg');}catch(e){AX.msg('No conecta: '+e.message,'error','dmsg');}modeBox();});
   $('pinReset').addEventListener('click',()=>{AX.clearPin();AX.pin(true);AX.msg('PIN actualizado para esta sesión.','success','dmsg');});
   $('pushLocal').addEventListener('click',async()=>{
     if(!AX.isRemote())return AX.msg('Primero guarda la URL de la Web App.','error','dmsg');

@@ -33,7 +33,7 @@ function byPedido(p){
   $('flowWrap').hidden=false;$('flowTitle').textContent='Pedido '+p;
   const rel=AX.relatedPOs(p),chain=AX.ordenes().filter(o=>rel.has(o.pedido)),by=t=>AX.uniq(chain.filter(o=>o.tipo===t).map(o=>o.pedido)).join(', ')||'—';
   $('flowSub').textContent=chain.length?'Cadena de órdenes: hilo '+by('Hilo')+' → tejido '+by('Tejido')+' → acabado '+by('Acabado'):'Sin órdenes de compra ligadas; se muestran los movimientos con este número.';
-  $('flow').innerHTML=step('Hilo ordenado',nf.format(s.kgOrdenado)+' kg',s.oc.length+' partidas de OC')+
+  $('flow').innerHTML=step('Hilo ordenado',nf.format(s.kgOrdenado)+' kg',s.oc.length+' líneas de orden de hilo')+
     step('Hilo recibido',nf.format(s.kgRecibido)+' kg',s.rec.length+' remisiones · '+(s.kgOrdenado?pct(s.kgRecibido/s.kgOrdenado)+' del ordenado':''))+
     step('Tejido',nf.format(s.kgTejido)+' kg',s.tej.length+' partidas · OC tejido '+nf.format(s.kgOcTejido)+' kg · en piso '+nf.format(s.kgTejPiso)+' kg'+(s.kgRecibido&&s.kgTejido?' · '+pct(s.kgTejido/s.kgRecibido)+' del hilo':''))+
     step('Acabado',nf.format(s.kgAcabado)+' kg','OC acabado '+nf.format(s.kgProgramado)+' kg · '+s.aca.length+' partidas · merma '+pct(s.mermaAcabado)+' · dañado '+nf.format(s.kgDanado)+' kg')+

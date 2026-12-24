@@ -5,7 +5,7 @@ Para obtener la tela primero se requiere una **programación**: todo empieza con
 ## Flujo (menú PROGRAMA DE TELA)
 
 1. **Órdenes de compra**: alta de las OC de **hilo**, **tejido** y **acabado** y su liga. Sin partidas (esas se cargan en el Programa de tejido) y con **estatus automático** según el avance.
-   - Hilo: ID calibre, ID composición e ID calidad de algodón → descripción automática (ej. *Hilo 30/1 100% Algodon Peinado (Combed)*), cantidad y notas.
+   - Hilo: proveedor (lista del catálogo), ID calibre, ID composición e ID calidad de algodón → descripción automática (ej. *Hilo 30/1 100% Algodon Peinado (Combed)*), cantidad, costo y notas.
    - Tejido: orden de hilo con kilos disponibles → calibre, composición y calidad se llenan del hilo; ID tejido, cantidad y costo → descripción de la tela. **Complemento Rib** opcional al 5% o 10% del total, con su costo de tejido.
    - Acabado: orden de hilo y orden de tejido con tela disponible, color, cantidad y costo → descripción (tela + color). Se pueden agregar varios colores.
 2. **Recepción de hilo**: remisiones de hilo recibidas contra cada OC de hilo. Saldo real: parcial, completa o excedida.
@@ -50,6 +50,8 @@ Pestañas de la hoja: `ordenes`, `recibo_hilo`, `rem_tejido`, `rem_acabado`, `em
 4. Cambia el PIN: **Configuración del proyecto › Propiedades del script › PIN**.
 5. **Implementar › Nueva implementación › Aplicación web**. Ejecutar como: *Yo*. Acceso: *Cualquier usuario*. Copia la URL que termina en `/exec`.
 6. Pega la URL en `config.js` (`API_URL: '...'`) o en **Administración › Conexión Drive**. El programa pedirá el PIN una vez por sesión.
+
+**Actualizar el código:** cada vez que cambie `Code.gs`, pégalo de nuevo en Apps Script y publica **Implementar › Gestionar implementaciones › Editar › Nueva versión** (la URL no cambia). Si el programa muestra *"Code.gs de Drive desactualizado"*, falta este paso. Esta versión guarda las columnas de texto con formato de texto para que Google Sheets no convierta `30/1` en fecha ni `01` en `1`; el programa corrige solo los catálogos que ya se hayan convertido.
 
 Mientras `API_URL` esté vacía, el programa trabaja en **modo local** (solo en ese navegador).
 

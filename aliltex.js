@@ -23,6 +23,7 @@
   const PREFIX = { ordenes: 'OC', recibo_hilo: 'RHI', rem_tejido: 'RTJ', rem_acabado: 'RAC', embarque: 'EMB', catalogos: 'CAT', historial: 'HIS' };
   const LOCAL_KEY = 'programatela_db_v2', CACHE_KEY = 'programatela_cache_v2', CFG_KEY = 'aliltex_cfg_v1', PIN_KEY = 'aliltex_pin';
   const TABLE_NAMES = { ordenes: 'Órdenes de compra', recibo_hilo: 'Recepción de hilo', rem_tejido: 'Programa de tejido (remisiones)', rem_acabado: 'Programa de acabado (remisiones)', embarque: 'Embarques', catalogos: 'Catálogos', historial: 'Historial' };
+  const CODE_VERSION = '2026-12-24'; // versión mínima de apps-script/Code.gs
   const EMB_STATUS = ['Pendiente por procesar', 'En proceso de tejido', 'En proceso de acabado', 'Pendiente de envio', 'Enviado'];
 
   /* ---------- Utilidades ---------- */
@@ -110,6 +111,7 @@
       try {
         const d = await api('all');
         DB = normalize(d.data);
+        DB.__version = d.version || '';
         try { localStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), db: DB })); } catch (e) {}
         return DB;
       } catch (err) {
@@ -140,7 +142,10 @@
       if (!o.id) { o.id = newId(table, pool); pool.push(o); }
       return o;
     });
-    if (isRemote()) await api('upsert', { table, rows, usuario: cfg().usuario });
+    if (isRemote()) {
+      try { await api('upsert', { table, rows, usuario: cfg().usuario }); }
+      catch (e) { if (/hoja no v[aá]lida|no existe en este Code/i.test(e.message)) throw Error(OUTDATED_MSG); throw e; }
+    }
     rows.forEach(o => {
       const i = DB[table].findIndex(x => x.id === o.id);
       if (i >= 0) DB[table][i] = o; else DB[table].push(o);
@@ -149,6 +154,8 @@
     persistLocal();
     return rows;
   }
+  const OUTDATED_MSG = 'El Code.gs conectado en Google Drive es de una versión anterior y no conoce la tabla de órdenes. Pega el Code.gs nuevo en Apps Script, ejecuta setup y publica una nueva versión de la implementación (ver Administración › Conexión Drive).';
+  const codeOutdated = () => isRemote() && DB && !DB.__stale && String(DB.__version || '') < CODE_VERSION;
   async function remove(table, id) {
     if (isRemote()) await api('delete', { table, id, usuario: cfg().usuario });
     const i = DB[table].findIndex(x => x.id === id);
@@ -167,7 +174,7 @@
   const catValues = tipo => cat(tipo).map(c => c.valor);
   const catExtra = (tipo, valor) => { const c = cat(tipo).find(x => x.valor === valor); return c ? c.extra : ''; };
   /** [id, nombre] de un catálogo de configuración (para listas). */
-  const catPairs = tipo => cat(tipo).map(c => [c.valor, c.extra ? c.valor + ' · ' + c.extra : c.valor]);
+  const catPairs = tipo => cat(tipo).map(c => [c.valor, c.extra ? c.valor + ' - ' + c.extra : c.valor]);
   /** Telas configuradas: código → nombre. */
   const telaName = code => { const c = DB && DB.catalogos.find(x => x.tipo === 'Tela' && x.valor === code); return c ? c.extra : ''; };
   const telaLabel = code => { const n = telaName(code); return n ? code + ' · ' + n : String(code || ''); };
@@ -279,7 +286,7 @@
       const kgPiso = mine.filter(r => !tejRemisionado(r)).reduce((s, r) => s + r.kg_total, 0);
       const hilo = ocHilo().filter(h => h.pedido === o.pedido_hilo);
       const hiloRec = hilo.reduce((s, h) => s + h.recibido, 0);
-      const kg = num(o.kg), hecho = kgRem + kgPiso;
+      const kg = num(o.kg) + num(o.rib_kg), hecho = kgRem + kgPiso; // incluye complemento Rib
       const estado = hecho === 0 ? 'Sin iniciar' : hecho >= kg * 0.97 && kg ? 'Completo' : 'En tejido';
       return Object.assign({}, o, { kgRem, kgPiso, kgTejido: hecho, pendiente: Math.max(0, kg - hecho), avance: kg ? hecho / kg : 0, hiloRec, partidas: mine.length, rollos: mine.reduce((s, r) => s + r.rollos, 0), importe: mine.reduce((s, r) => s + r.importe, 0), importeOC: kg * num(o.costo) + num(o.rib_kg) * num(o.rib_costo), estado });
     });
@@ -329,10 +336,26 @@
     r.calidad = /\bOE\b|open/i.test(d) ? 'OE' : /pdo|peinad|comb/i.test(d) ? 'CB' : /card/i.test(d) ? 'CR' : '';
     return r;
   }
+  /** Corrige valores que Google Sheets convirtió (30/1 → fecha, 01 → 1). Devuelve los registros corregidos. */
+  function repairCatalogs() {
+    const fixed = [];
+    DB.catalogos.forEach(c => {
+      const o = Object.assign({}, c);
+      if (c.tipo === 'Calibre') {
+        if (/^\d{3}$/.test(c.valor) && !/^\d+\/\d+$/.test(c.extra)) o.extra = c.valor.slice(0, -1) + '/' + c.valor.slice(-1);
+      }
+      if (c.tipo === 'Composición' && /^\d$/.test(c.valor)) o.valor = '0' + c.valor;
+      if (o.extra !== c.extra || o.valor !== c.valor) { Object.assign(c, o); fixed.push(c); }
+    });
+    return fixed;
+  }
   function normalizeOrdenes() {
     (DB.ordenes || []).forEach(o => {
       if (o.tipo === 'Hilo' && !o.calibre) Object.assign(o, partesDeHilo(o.descripcion));
+      if (/^\d$/.test(o.composicion)) o.composicion = '0' + o.composicion;
       if (o.tipo !== 'Hilo' && o.tela && !o.tejido) { const t = parseTela(o.tela); if (t) Object.assign(o, { tejido: t.tejido, composicion: t.composicion, calibre: t.calibre, calidad: t.calidad }); }
+      if (o.tipo === 'Tejido' && !o.descripcion && o.tela) o.descripcion = telaName(o.tela) || o.tela;
+      if (o.tipo === 'Acabado' && !o.descripcion && o.tela) o.descripcion = o.tela + ' · ' + (telaName(o.tela) || '') + (o.color ? ' · ' + o.color : '');
     });
   }
   const kgOC = o => num(o.kg) + num(o.rib_kg);
@@ -461,9 +484,15 @@
     setStatus('', 'Conectando…');
     try {
       await load();
-      try { const n = await ensureTelaConfig(); if (n) console.info('Configuración de telas cargada:', n); } catch (e) { console.warn('No se cargó la configuración de telas', e); }
+      const outdated = codeOutdated();
+      const fixedCat = repairCatalogs();
+      if (!outdated) {
+        try { const n = await ensureTelaConfig(); if (n) console.info('Configuración de telas cargada:', n); } catch (e) { console.warn('No se cargó la configuración de telas', e); }
+        if (fixedCat.length) try { await save('catalogos', fixedCat); } catch (e) { console.warn('No se guardó la corrección de catálogos', e); }
+      }
       normalizeOrdenes();
-      if (DB.__stale) setStatus('bad', 'Sin conexión · mostrando copia guardada');
+      if (outdated) { setStatus('bad', 'Code.gs de Drive desactualizado'); msg(OUTDATED_MSG, 'error'); }
+      else if (DB.__stale) setStatus('bad', 'Sin conexión · mostrando copia guardada');
       else setStatus('ok', isRemote() ? 'Conectado a Google Drive' : 'Modo local · ' + (localStorage.getItem(LOCAL_KEY) ? 'datos en este navegador' : 'datos de ejemplo'));
       render();
     } catch (e) {
@@ -644,7 +673,7 @@
   }
 
   window.AX = {
-    TABLES, TABLE_NAMES, EMB_STATUS, $, nf, nf0, money, num, esc, today, fdate, kg, pct, colorKey, uniq,
+    CODE_VERSION, codeOutdated, TABLES, TABLE_NAMES, EMB_STATUS, $, nf, nf0, money, num, esc, today, fdate, kg, pct, colorKey, uniq,
     cfg, setCfg, isRemote, pin, clearPin, api, load, save, remove, restore, resetLocal,
     get db() { return DB; },
     cat, catValues, catExtra, catPairs, telaName, telaLabel, colorOptions, parseTela, buildTela, ensureTelaConfig,

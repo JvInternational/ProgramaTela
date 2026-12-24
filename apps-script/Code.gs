@@ -33,6 +33,10 @@ var TABLES = {
 var ROOT_FOLDER = 'Programa de Tela';
 var SUBFOLDERS = ['Base de datos', 'Respaldos', 'Remisiones/1 Hilo', 'Remisiones/2 Tejido', 'Remisiones/3 Acabado', 'Remisiones/4 Embarque', 'Órdenes de compra', 'Reportes'];
 var KEEP_BACKUPS = 60;
+var VERSION = '2026-12-24';
+// Columnas numéricas; todas las demás se guardan como texto para que Sheets no convierta
+// valores como 30/1 en fechas ni 01 en 1.
+var NUMERIC = ['kg', 'costo', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'tarifa', 'peso', 'rib_kg', 'rib_costo'];
 var TZ = Session.getScriptTimeZone() || 'America/Mexico_City';
 
 /* ------------------------- Configuración inicial ------------------------- */
@@ -81,7 +85,20 @@ function sheet_(t) {
     sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#08776b').setFontColor('#ffffff');
     sh.setFrozenRows(1);
   }
+  textFormat_(sh, t);
   return sh;
+}
+
+/** Formato de texto en columnas no numéricas (una vez por hoja y versión). */
+function textFormat_(sh, t) {
+  var props = PropertiesService.getScriptProperties();
+  var key = 'FMT_' + VERSION + '_' + t;
+  if (props.getProperty(key)) return;
+  var rows = sh.getMaxRows();
+  TABLES[t].forEach(function (k, i) {
+    if (NUMERIC.indexOf(k) < 0) sh.getRange(1, i + 1, rows, 1).setNumberFormat('@');
+  });
+  props.setProperty(key, '1');
 }
 
 /* ------------------------------ Web App ------------------------------ */
@@ -95,8 +112,8 @@ function handle_(e, isPost) {
     var action = p.action || '';
     var payload = p.payload ? JSON.parse(p.payload) : {};
     var out;
-    if (action === 'ping') out = { sheet: SpreadsheetApp.getActiveSpreadsheet().getName(), url: SpreadsheetApp.getActiveSpreadsheet().getUrl() };
-    else if (action === 'all') out = { data: readAll_() };
+    if (action === 'ping') out = { version: VERSION, sheet: SpreadsheetApp.getActiveSpreadsheet().getName(), url: SpreadsheetApp.getActiveSpreadsheet().getUrl() };
+    else if (action === 'all') out = { version: VERSION, data: readAll_() };
     else if (!isPost) throw new Error('Acción no válida: ' + action);
     else if (action === 'upsert') out = withLock_(function () { return upsert_(payload.table, payload.rows, payload.usuario); });
     else if (action === 'delete') out = withLock_(function () { return delete_(payload.table, payload.id, payload.usuario); });
@@ -150,11 +167,15 @@ function readAll_() {
 }
 
 function rowArr_(t, o) {
-  return TABLES[t].map(function (k) { var v = o[k]; return v === undefined || v === null ? '' : v; });
+  return TABLES[t].map(function (k) {
+    var v = o[k];
+    if (v === undefined || v === null) return '';
+    return NUMERIC.indexOf(k) >= 0 ? v : String(v);
+  });
 }
 
 function upsert_(t, rows, usuario) {
-  if (!TABLES[t] || t === 'historial') throw new Error('Hoja no válida');
+  if (!TABLES[t] || t === 'historial') throw new Error('La tabla "' + t + '" no existe en este Code.gs (versión ' + VERSION + ').');
   var sh = sheet_(t);
   var last = sh.getLastRow();
   var ids = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
@@ -176,7 +197,7 @@ function upsert_(t, rows, usuario) {
 }
 
 function delete_(t, id, usuario) {
-  if (!TABLES[t] || t === 'historial') throw new Error('Hoja no válida');
+  if (!TABLES[t] || t === 'historial') throw new Error('La tabla "' + t + '" no existe en este Code.gs (versión ' + VERSION + ').');
   var sh = sheet_(t);
   var last = sh.getLastRow();
   if (last < 2) return { deleted: 0 };

@@ -24,6 +24,10 @@ function linesHtml(){
   for(let i=0;i<LINES;i++)h+='<tr><td><input id="lc'+i+'" list="lcDl" placeholder="Color"/></td><td><input id="lk'+i+'" type="number" step="any" min="0" placeholder="kg"/></td><td><input id="lt'+i+'" type="number" step="any" min="0" placeholder="igual que arriba"/></td></tr>';
   return h+'</tbody></table></div><datalist id="lcDl"></datalist></div>';
 }
+function provOpts(tipo){
+  if(tipo==='Hilo')return AX.uniq(AX.catValues('Proveedor hilo').concat(AX.ordenes('Hilo').map(o=>o.proveedor))).sort();
+  return AX.uniq(AX.cat('Proveedor').map(c=>c.extra||c.valor).concat(AX.ordenes().filter(o=>o.tipo!=='Hilo').map(o=>o.proveedor)));
+}
 const ribOpts=[['','Sin complemento'],['5','Complemento Rib 5%'],['10','Complemento Rib 10%']];
 function hiloOpts(forTipo){
   const cur=EDIT?EDIT.pedido_hilo:'';
@@ -64,12 +68,12 @@ function kpis(){
   $('kpis').innerHTML=[['OC de hilo',nf.format(k('Hilo')),n('Hilo')+' órdenes · kg'],['Hilo sin programar',nf.format(disp),'kg sin orden de tejido'],['OC de tejido',nf.format(k('Tejido')),n('Tejido')+' órdenes · kg'],['OC de acabado',nf.format(k('Acabado')),n('Acabado')+' órdenes · '+AX.ordenes('Acabado').length+' colores'],['Costo hilo recibido',money.format(AX.db.recibo_hilo.reduce((s,r)=>s+num(r.kg)*num(r.costo),0)),'MXN según recepciones'],['Sin ligar',sinLiga,'líneas sin orden anterior']]
    .map(([l,v,s],i)=>'<div class="kpi'+(i===5&&sinLiga?' warn':'')+'"><div class="label">'+l+'</div><div class="value">'+v+'</div><div class="sub">'+s+'</div></div>').join('');
 }
-function tab(t){TAB=t;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));if(t&&!EDIT){F.el('tipo').value=t;F.el('proveedor').value=t==='Hilo'?'':'Aliltex';F.refresh();F.vis();calc();}T.render();}
+function tab(t){TAB=t;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));if(t&&!EDIT){F.el('tipo').value=t;F.refresh();F.el('proveedor').value=t==='Hilo'?'':'Aliltex';F.vis();calc();}T.render();}
 function refresh(){kpis();T.render();C.render();F.refresh();$('lcDl').innerHTML=AX.options(AX.colorOptions());calc();}
 AX.boot('ordenes.html',()=>{
   F=AX.form({mount:'oForm',table:'ordenes',title:'Nueva orden de compra',label:r=>r.tipo+' '+r.pedido,extra:'<div class="summary" id="ribInfo" style="display:none"></div>'+linesHtml(),
-    fields:[{k:'tipo',l:'Tipo de orden',t:'select',req:1,blank:false,opts:['Hilo','Tejido','Acabado'],onChange:(v,el)=>{el('proveedor').value=v==='Hilo'?'':'Aliltex';F.refresh();calc();}},
-      {k:'pedido',l:'Pedido (OC)',req:1,ph:'Ej. P01776'},{k:'fecha',l:'Fecha',t:'date'},{k:'proveedor',l:'Proveedor',req:1,list:()=>AX.uniq(AX.catValues('Proveedor hilo').concat(AX.cat('Proveedor').map(c=>c.extra)))},
+    fields:[{k:'tipo',l:'Tipo de orden',t:'select',req:1,blank:false,opts:['Hilo','Tejido','Acabado'],onChange:(v,el)=>{F.refresh();el('proveedor').value=v==='Hilo'?'':'Aliltex';F.vis();calc();}},
+      {k:'pedido',l:'Pedido (OC)',req:1,ph:'Ej. P01776'},{k:'fecha',l:'Fecha',t:'date'},{k:'proveedor',l:'Proveedor',t:'select',req:1,blank:'Selecciona el proveedor…',opts:()=>provOpts(F?F.el('tipo').value:(TAB||'Hilo')),hint:'Los proveedores se agregan en Administración › Catálogos'},
       {k:'pedido_hilo',l:'Orden de hilo ligada',t:'select',blank:'Selecciona la orden de hilo…',show:notHilo,opts:()=>hiloOpts(F?F.el('tipo').value:TAB),
         onChange:(v,el)=>{F.refresh();if(el('tipo').value==='Tejido')fillFromHilo(el);else{const o=tejOpts();if(o.length===1){el('pedido_tejido').value=o[0][0];if(!el('pedido_hilo').value){const t=AX.ordenes('Tejido').find(x=>x.pedido===o[0][0]);if(t)el('pedido_hilo').value=t.pedido_hilo;}}F.refresh();const t=telaOpts();if(t.length===1)el('tela').value=t[0][0];}calc();},hint:'Solo órdenes con hilo disponible'},
       {k:'pedido_tejido',l:'Orden de tejido ligada',t:'select',blank:'Selecciona la orden de tejido…',show:isT('Acabado'),opts:()=>tejOpts(),
@@ -80,19 +84,19 @@ AX.boot('ordenes.html',()=>{
       {k:'calidad',l:'ID calidad de algodón',t:'select',show:r=>r.tipo!=='Acabado',blank:'Selecciona…',opts:()=>AX.catPairs('Calidad algodón'),onChange:()=>calc()},
       {k:'tela',l:'Tela (de la orden de tejido)',t:'select',span:2,blank:'Selecciona…',show:isT('Acabado'),opts:()=>telaOpts(),onChange:()=>calc()},
       {k:'color',l:'Color',show:isT('Acabado'),list:()=>AX.colorOptions(),onChange:()=>calc()},
-      {k:'kg',l:'Cantidad (kg)',t:'number',req:1},{k:'costo',l:'Costo ($/kg)',t:'number',show:notHilo},
-      {k:'descripcion',l:'Descripción (automática)',span:2,ro:1},
+      {k:'kg',l:'Cantidad (kg)',t:'number',req:1},{k:'costo',l:'Costo ($/kg)',t:'number',req:1},
+      {k:'descripcion',l:'Descripción',span:2,ro:1},
       {k:'rib_pct',l:'Complemento Rib',t:'select',blank:false,show:isT('Tejido'),opts:ribOpts,onChange:()=>calc()},
       {k:'rib_kg',l:'Kg complemento Rib',t:'number',ro:1,show:r=>r.tipo==='Tejido'&&!!r.rib_pct},
       {k:'rib_costo',l:'Costo tejido Rib ($/kg)',t:'number',show:r=>r.tipo==='Tejido'&&!!r.rib_pct},
-      {k:'est',l:'Estatus (automático)',ro:1},
+      {k:'est',l:'Estatus',ro:1,hint:'Se actualiza con el avance del programa'},
       {k:'notas',l:'Notas',span:2}],
-    defaults:()=>({tipo:TAB||'Hilo',fecha:today(),proveedor:(TAB||'Hilo')==='Hilo'?'':'Aliltex',rib_pct:'',est:'Abierta · se actualiza con el avance'}),
+    defaults:()=>({tipo:TAB||'Hilo',fecha:today(),proveedor:(TAB||'Hilo')==='Hilo'?'':'Aliltex',rib_pct:'',est:'Abierta'}),
     onVis:r=>{$('linesBox').style.display=r.tipo==='Acabado'&&!EDIT?'':'none';if(r.tipo!=='Tejido')$('ribInfo').style.display='none';},
     onEdit:r=>{EDIT=r;F.refresh();F.el('pedido_hilo').value=r.pedido_hilo;F.el('pedido_tejido').value=r.pedido_tejido;F.el('tela').value=r.tela;F.el('est').value=(AX.estatusOrdenes()[r.id]||{}).est||'';F.vis();calc();},
     onReset:()=>{EDIT=null;setTimeout(()=>{if(F){F.vis();calc();}});for(let i=0;i<LINES;i++){$('lc'+i).value='';$('lk'+i).value='';$('lt'+i).value='';}},
     before:(r,ed)=>{
-      r.pedido=r.pedido.toUpperCase();if(!num(r.kg))throw Error('Captura la cantidad en kg.');
+      r.pedido=r.pedido.toUpperCase();if(!num(r.kg))throw Error('Captura la cantidad en kg.');if(!num(r.costo))throw Error('Captura el costo por kg.');
       if(!ed)r.estatus='Abierta';
       if(r.tipo==='Hilo'){if(!r.calibre||!r.composicion||!r.calidad)throw Error('Selecciona calibre, composición y calidad de algodón.');r.descripcion=AX.hiloDesc(r.calibre,r.composicion,r.calidad);r.tela='';}
       if(r.tipo==='Tejido'){if(!r.pedido_hilo)throw Error('Selecciona la orden de hilo.');if(!r.tejido||!r.calibre||!r.composicion||!r.calidad)throw Error('Completa tejido, calibre, composición y calidad.');
