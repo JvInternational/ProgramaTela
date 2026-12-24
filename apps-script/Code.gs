@@ -22,7 +22,7 @@
  */
 
 var TABLES = {
-  ordenes:     ['id', 'tipo', 'pedido', 'fecha', 'proveedor', 'partida', 'pedido_hilo', 'pedido_tejido', 'tela', 'descripcion', 'color', 'kg', 'costo', 'estatus', 'notas'],
+  ordenes:     ['id', 'tipo', 'pedido', 'fecha', 'proveedor', 'partida', 'pedido_hilo', 'pedido_tejido', 'tela', 'descripcion', 'color', 'kg', 'costo', 'estatus', 'notas', 'tejido', 'composicion', 'calibre', 'calidad', 'rib_pct', 'rib_kg', 'rib_costo'],
   recibo_hilo: ['id', 'fecha', 'pedido', 'partida', 'remision', 'kg', 'costo', 'fecha_pago', 'notas'],
   rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus', 'tela', 'notas'],
   rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo', 'tela'],

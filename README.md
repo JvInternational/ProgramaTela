@@ -4,10 +4,10 @@ Para obtener la tela primero se requiere una **programación**: todo empieza con
 
 ## Flujo (menú PROGRAMA DE TELA)
 
-1. **Órdenes de compra**: alta de las OC de **hilo**, **tejido** y **acabado** y su liga:
-   - OC de tejido → se liga a la OC de hilo que la abastece, con la tela (código del catálogo) y los kg.
-   - OC de acabado → se liga a la OC de tejido (y por ella a la de hilo); se capturan varios colores a la vez, con kg y tarifa.
-   - Tablas de avance por orden y **cadenas de órdenes** (hilo → tejido → acabado).
+1. **Órdenes de compra**: alta de las OC de **hilo**, **tejido** y **acabado** y su liga. Sin partidas (esas se cargan en el Programa de tejido) y con **estatus automático** según el avance.
+   - Hilo: ID calibre, ID composición e ID calidad de algodón → descripción automática (ej. *Hilo 30/1 100% Algodon Peinado (Combed)*), cantidad y notas.
+   - Tejido: orden de hilo con kilos disponibles → calibre, composición y calidad se llenan del hilo; ID tejido, cantidad y costo → descripción de la tela. **Complemento Rib** opcional al 5% o 10% del total, con su costo de tejido.
+   - Acabado: orden de hilo y orden de tejido con tela disponible, color, cantidad y costo → descripción (tela + color). Se pueden agregar varios colores.
 2. **Recepción de hilo**: remisiones de hilo recibidas contra cada OC de hilo. Saldo real: parcial, completa o excedida.
 3. **Programa de tejido**: avance de cada OC de tejido y las partidas (lotes) de tela cruda: **en piso** (estatus *Tejido*, sin remisión) o remisionadas, con kg, rollos e importe.
 4. **Programa de acabado**: avance de cada OC de acabado **por color** (tejido, en acabado, recibido, dañado, embarcado) y las remisiones de cada partida con calidad, **merma contra el tejido** y referencia Odoo.

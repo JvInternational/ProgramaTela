@@ -11,7 +11,7 @@
 
   /* ---------- Esquema: cada tabla = una hoja en Google Sheets ---------- */
   const TABLES = {
-    ordenes:     ['id', 'tipo', 'pedido', 'fecha', 'proveedor', 'partida', 'pedido_hilo', 'pedido_tejido', 'tela', 'descripcion', 'color', 'kg', 'costo', 'estatus', 'notas'],
+    ordenes:     ['id', 'tipo', 'pedido', 'fecha', 'proveedor', 'partida', 'pedido_hilo', 'pedido_tejido', 'tela', 'descripcion', 'color', 'kg', 'costo', 'estatus', 'notas', 'tejido', 'composicion', 'calibre', 'calidad', 'rib_pct', 'rib_kg', 'rib_costo'],
     recibo_hilo: ['id', 'fecha', 'pedido', 'partida', 'remision', 'kg', 'costo', 'fecha_pago', 'notas'],
     rem_tejido:  ['id', 'fecha', 'remision', 'salida', 'pedido', 'partida', 'color', 'tejido', 'comp', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'estatus', 'tela', 'notas'],
     rem_acabado: ['id', 'remision', 'pedido', 'partida', 'tejido', 'color', 'comp', 'kg_jr', 'rollos_jr', 'kg_cr', 'rollos_cr', 'tarifa', 'estatus', 'comentarios', 'fecha_envio', 'fecha_recibo', 'odoo', 'tela'],
@@ -19,7 +19,7 @@
     catalogos:   ['id', 'tipo', 'valor', 'extra', 'activo'],
     historial:   ['id', 'fecha', 'usuario', 'accion', 'tabla', 'registro', 'detalle']
   };
-  const NUM = new Set(['kg', 'costo', 'partida_n', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'tarifa', 'peso']);
+  const NUM = new Set(['kg', 'costo', 'partida_n', 'kg_jr', 'rollos_jr', 'tarifa_jr', 'kg_cr', 'rollos_cr', 'tarifa_cr', 'tarifa', 'peso', 'rib_kg', 'rib_costo']);
   const PREFIX = { ordenes: 'OC', recibo_hilo: 'RHI', rem_tejido: 'RTJ', rem_acabado: 'RAC', embarque: 'EMB', catalogos: 'CAT', historial: 'HIS' };
   const LOCAL_KEY = 'programatela_db_v2', CACHE_KEY = 'programatela_cache_v2', CFG_KEY = 'aliltex_cfg_v1', PIN_KEY = 'aliltex_pin';
   const TABLE_NAMES = { ordenes: 'Órdenes de compra', recibo_hilo: 'Recepción de hilo', rem_tejido: 'Programa de tejido (remisiones)', rem_acabado: 'Programa de acabado (remisiones)', embarque: 'Embarques', catalogos: 'Catálogos', historial: 'Historial' };
@@ -281,7 +281,7 @@
       const hiloRec = hilo.reduce((s, h) => s + h.recibido, 0);
       const kg = num(o.kg), hecho = kgRem + kgPiso;
       const estado = hecho === 0 ? 'Sin iniciar' : hecho >= kg * 0.97 && kg ? 'Completo' : 'En tejido';
-      return Object.assign({}, o, { kgRem, kgPiso, kgTejido: hecho, pendiente: Math.max(0, kg - hecho), avance: kg ? hecho / kg : 0, hiloRec, partidas: mine.length, rollos: mine.reduce((s, r) => s + r.rollos, 0), importe: mine.reduce((s, r) => s + r.importe, 0), estado });
+      return Object.assign({}, o, { kgRem, kgPiso, kgTejido: hecho, pendiente: Math.max(0, kg - hecho), avance: kg ? hecho / kg : 0, hiloRec, partidas: mine.length, rollos: mine.reduce((s, r) => s + r.rollos, 0), importe: mine.reduce((s, r) => s + r.importe, 0), importeOC: kg * num(o.costo) + num(o.rib_kg) * num(o.rib_costo), estado });
     });
   }
 
@@ -304,6 +304,74 @@
       const estado = /cerrad/i.test(p.estatus) && hecho >= prog * 0.9 ? 'Completo' : kgEnviadoAca === 0 && kgTejido === 0 && kgEmb === 0 ? 'Sin iniciar' : kgEmb >= prog * 0.97 ? 'Completo' : kgEmb > 0 ? 'Entrega parcial' : kgEnviadoAca > 0 ? 'En acabado' : 'En tejido';
       return Object.assign({}, p, { kgTejido, kgEnviadoAca, kgAcabado, kgDanado, kgEmb, kgEmbTotal, pendiente: Math.max(0, prog - hecho), avance: prog ? hecho / prog : 0, importe: aca.reduce((s, r) => s + importeAca(r), 0), estado, nTej: tej.length, nAca: aca.length, nEmb: emb.length });
     });
+  }
+
+  /* ---------- Órdenes: partes de la tela, descripción automática, disponibilidad y estatus ---------- */
+  const CALIDAD_ES = { CB: 'Peinado (Combed)', CR: 'Cardado (Carded)', OE: 'Open End' };
+  const FIBRA_ES = { cotton: 'Algodon', polyester: 'Poliester', spandex: 'Spandex', rayon: 'Rayon', viscose: 'Viscosa' };
+  const compEs = comp => catExtra('Composición', comp).split('/').map(x => x.trim()).filter(Boolean)
+    .map(x => x.replace(/([A-Za-z]+)/g, w => FIBRA_ES[w.toLowerCase()] || w)).join(' / ');
+  /** "Hilo 30/1 100% Algodon Peinado (Combed)" a partir de calibre, composición y calidad. */
+  function hiloDesc(cal, comp, qual) {
+    if (!cal && !comp && !qual) return '';
+    return ['Hilo', catExtra('Calibre', cal) || cal, compEs(comp) || comp, CALIDAD_ES[qual] || catExtra('Calidad algodón', qual) || qual].filter(Boolean).join(' ');
+  }
+  /** Código y nombre de tela de una orden de tejido (incluye telas que aún no están en el catálogo). */
+  function telaDe(o) {
+    if (o.tejido && o.composicion && o.calibre && o.calidad) { const b = buildTela(o.tejido, o.composicion, o.calibre, o.calidad); const n = telaName(b.code); return { code: b.code, name: n && n !== b.code ? n : b.name }; }
+    return o.tela ? { code: o.tela, name: telaName(o.tela) } : { code: '', name: '' };
+  }
+  /** Completa tejido/composición/calibre/calidad de órdenes anteriores a partir de la descripción o la tela. */
+  function partesDeHilo(desc) {
+    const d = String(desc || ''), r = {};
+    const m = d.match(/(\d{1,2})\/1/); if (m) { const v = cat('Calibre').find(c => c.extra === m[1] + '/1'); r.calibre = v ? v.valor : m[1] + '1'; }
+    if (/50\/50/.test(d)) r.composicion = '02'; else if (/100\s*%/.test(d)) r.composicion = '01';
+    r.calidad = /\bOE\b|open/i.test(d) ? 'OE' : /pdo|peinad|comb/i.test(d) ? 'CB' : /card/i.test(d) ? 'CR' : '';
+    return r;
+  }
+  function normalizeOrdenes() {
+    (DB.ordenes || []).forEach(o => {
+      if (o.tipo === 'Hilo' && !o.calibre) Object.assign(o, partesDeHilo(o.descripcion));
+      if (o.tipo !== 'Hilo' && o.tela && !o.tejido) { const t = parseTela(o.tela); if (t) Object.assign(o, { tejido: t.tejido, composicion: t.composicion, calibre: t.calibre, calidad: t.calidad }); }
+    });
+  }
+  const kgOC = o => num(o.kg) + num(o.rib_kg);
+  /** Órdenes de hilo con kg disponibles para tejido (ordenado − asignado a órdenes de tejido). */
+  function hiloDisponible() {
+    return pedidos('Hilo').map(p => {
+      const ls = ordenes('Hilo').filter(o => o.pedido === p);
+      const kg = ls.reduce((s, o) => s + num(o.kg), 0), asignado = ordenes('Tejido').filter(o => o.pedido_hilo === p).reduce((s, o) => s + kgOC(o), 0);
+      const main = ls.slice().sort((a, b) => num(b.kg) - num(a.kg))[0];
+      return { pedido: p, lineas: ls, main, kg, asignado, disponible: kg - asignado, cancelada: ls.every(o => /cancel/i.test(o.estatus)) };
+    });
+  }
+  /** Órdenes de tejido (por pedido y orden de hilo) con kg disponibles para acabado. */
+  function tejidoDisponible() {
+    return ordenes('Tejido').map(o => {
+      const asignado = ordenes('Acabado').filter(a => a.pedido_tejido === o.pedido && (!a.pedido_hilo || !o.pedido_hilo || a.pedido_hilo === o.pedido_hilo) && (!a.tela || !o.tela || a.tela === o.tela)).reduce((s, a) => s + num(a.kg), 0);
+      return Object.assign({}, o, { asignado, disponible: num(o.kg) - asignado });
+    });
+  }
+  /** Estatus automático de cada línea de orden según el avance del programa. */
+  function estatusOrdenes() {
+    const m = {};
+    const tj = ocTejido(), ac = ocAcabado();
+    ac.forEach(o => { m[o.id] = { av: o.avance, hecho: Math.max(o.kgAcabado, o.kgEmb), est: /cancel/i.test(o.estatus) ? 'Cancelada' : o.estado }; });
+    tj.forEach(o => {
+      const acs = ac.filter(a => a.pedido_tejido === o.pedido && (!a.pedido_hilo || a.pedido_hilo === o.pedido_hilo));
+      let est = o.estado;
+      if (o.estado === 'Completo' && acs.length) est = acs.every(a => a.estado === 'Completo') ? 'Terminada' : 'En acabado';
+      if (/cancel/i.test(o.estatus)) est = 'Cancelada'; else if (/cerrad/i.test(o.estatus) && o.estado !== 'Sin iniciar') est = 'Terminada';
+      m[o.id] = { av: o.avance, hecho: o.kgTejido, est };
+    });
+    ocHilo().forEach(o => {
+      const tjs = tj.filter(t => t.pedido_hilo === o.pedido);
+      let est = o.estado === 'Sin recibir' ? 'Abierta' : o.estado === 'Parcial' ? 'Recibiendo' : 'Recibida';
+      if (tjs.some(t => t.kgTejido > 0)) est = tjs.every(t => t.estado === 'Completo') && o.estado !== 'Parcial' && o.estado !== 'Sin recibir' ? 'Terminada' : 'En tejido';
+      if (/cancel/i.test(o.estatus)) est = 'Cancelada';
+      m[o.id] = { av: o.avance, hecho: o.recibido, est };
+    });
+    return m;
   }
 
   /** Trazabilidad por partida (lote): tejido → acabado → embarque. */
@@ -394,6 +462,7 @@
     try {
       await load();
       try { const n = await ensureTelaConfig(); if (n) console.info('Configuración de telas cargada:', n); } catch (e) { console.warn('No se cargó la configuración de telas', e); }
+      normalizeOrdenes();
       if (DB.__stale) setStatus('bad', 'Sin conexión · mostrando copia guardada');
       else setStatus('ok', isRemote() ? 'Conectado a Google Drive' : 'Modo local · ' + (localStorage.getItem(LOCAL_KEY) ? 'datos en este navegador' : 'datos de ejemplo'));
       render();
@@ -581,6 +650,7 @@
     cat, catValues, catExtra, catPairs, telaName, telaLabel, colorOptions, parseTela, buildTela, ensureTelaConfig,
     kgTej, rollosTej, importeTej, kgAca, importeAca, acaRecibido, danado, embEnviado,
     ordenes, pedidos, chainOf, relatedPOs, ocHilo, tejidoRows, ocTejido, ocAcabado, partidas, cadena, tejRemisionado,
+    hiloDesc, telaDe, hiloDisponible, tejidoDisponible, estatusOrdenes, kgOC, CALIDAD_ES,
     shell, setStatus, msg, boot, options, table, form, statusTag, toCsv, download, confirmDelete, vbars, hbars
   };
 })();
